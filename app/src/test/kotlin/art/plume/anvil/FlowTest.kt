@@ -266,6 +266,51 @@ class FlowTest {
             33.0, f<Double>(act, "sizeMM"), 1e-9)
     }
 
+    /**
+     * THE SMOOTH TOOL, END TO END THROUGH THE ACTIVITY.
+     *
+     * The tool now reports through a stride gate, so that a pen delivering
+     * samples faster than the display refreshes does not apply the brush four
+     * times a frame — see BrushStride. A gate is exactly the sort of thing
+     * that can be wired in backwards and silently switch a tool off, and the
+     * unit test for the rule cannot see the wiring. So this drives the real
+     * activity, with the real tool, and asks whether the drawing changed.
+     */
+    @Test
+    fun `the smooth tool still moves points when it is dragged`() {
+        val act = launch()
+        val chrome = f<Chrome>(act, "chrome")
+        chrome.onOpenWork(null)
+
+        chrome.onTool(Tool.DRAW)
+        /* FACT (C.1): with nothing active the FIRST stroke becomes the guide,
+           so this one is the surface and the next one is the curve — which is
+           also the arrangement that made smooth expensive, since a curve on a
+           guide is the one that gets reprojected */
+        penDown(act, 500f, 440f)
+        for (i in 1..24) penMove(act, 500f + i * 16f, 440f + i * 2f)
+        call0(act, "endStroke")
+
+        // a jagged curve to smooth, drawn through the app's own draw path
+        penDown(act, 500f, 500f)
+        for (i in 1..30) penMove(act, 500f + i * 12f, 500f + (if (i % 2 == 0) 26f else -26f))
+        call0(act, "endStroke")
+
+        val sketch = f<art.plume.core.Sketch>(act, "sketch")
+        assertEquals("nothing was drawn to smooth", 1, sketch.strokes.size)
+        val before = sketch.strokes[0].pts.map { it.p.copy() }
+
+        chrome.onTool(Tool.SMOOTH)
+        act.onDrawBegin(680f, 500f, 0.5f, 0f, 0f)
+        /* many samples along a short sweep, the way a fast pen reports */
+        for (i in 0..40) act.onDrawMove(680f + i * 2f, 500f, 0.5f, 0f, 0f)
+        act.onDrawEnd()
+
+        val after = sketch.strokes[0].pts
+        val moved = before.indices.count { after[it].p.distanceTo(before[it]) > 0.0 }
+        assertTrue("the smooth tool moved nothing at all", moved > 0)
+    }
+
     private fun penDown(act: MainActivity, x: Float, y: Float) {
         val m = generateSequence(act.javaClass as Class<*>) { it.superclass }
             .mapNotNull {

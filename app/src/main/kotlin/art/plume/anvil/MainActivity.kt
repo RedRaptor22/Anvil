@@ -22,6 +22,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import art.plume.core.Bounds
 import art.plume.core.BrushPreset
+import art.plume.core.BrushStride
 import art.plume.core.Camera
 import art.plume.core.ColorSpace
 import art.plume.core.Curves
@@ -2613,6 +2614,7 @@ class MainActivity : Activity(), Gestures.Listener {
             Tool.SMOOTH -> {
                 dragTargets = ArrayList(sketch.strokes)
                 dragPositions = Editing.snapshot(dragTargets!!)
+                smoothStride.reset()
                 stepSmooth(x.toDouble(), y.toDouble())
             }
 
@@ -3375,8 +3377,16 @@ class MainActivity : Activity(), Gestures.Listener {
         pushStrokes()
     }
 
+    /**
+     * Smooth reports through [smoothStride], because the pen reports faster
+     * than the screen draws — see [BrushStride] for the rule and why a
+     * sweeping tool needs one when drawing does not.
+     */
+    private val smoothStride = BrushStride()
+
     private fun stepSmooth(x: Double, y: Double) {
         val rPx = maxOf(12.0, camera.worldToPx(sizeMM * MM * 0.5) * 3)
+        if (!smoothStride.bite(x, y, rPx, System.nanoTime())) return
         val touched = Editing.smoothStep(
             sketch, camera, x, y, rPx, mask(),
             reprojectOnto = { st -> guides.byId(st.guideId ?: -1)?.surface?.mesh },

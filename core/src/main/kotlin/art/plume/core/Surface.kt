@@ -136,7 +136,25 @@ class SurfaceMesh(val positions: FloatArray, val indices: IntArray) {
         val limit = outside + diagonal + g.minStep
         var radius = max(g.minStep, outside + g.minStep)
 
-        while (true) {
+        /*
+         * A COUNTED BOUND, because every other exit from this loop is a
+         * floating-point comparison.
+         *
+         * `radius` doubles each pass, so it crosses any finite scene in a few
+         * dozen — sixty-four is that many times over, and no well-formed query
+         * comes close to it. A query for a point that is NOT A NUMBER is the
+         * case this exists for: NaN compares false against `limit` and false
+         * against `bestD`, both exits fail forever, and the loop spins. This
+         * runs on the UI thread, under tools that call it once per point per
+         * motion sample, so that is not a wrong answer that shows up in a
+         * picture — it is an app that stops responding and gets killed.
+         *
+         * Giving up returns the point unchanged, which is what the query
+         * already does when it finds nothing.
+         */
+        var passes = 0
+
+        while (passes++ < MAX_SEARCH_PASSES) {
             val xa = clamp(floor((p.x - radius - g.minX) / g.stepX).toInt(), 0, g.cells)
             val xb = clamp(floor((p.x + radius - g.minX) / g.stepX).toInt(), 0, g.cells)
             val ya = clamp(floor((p.y - radius - g.minY) / g.stepY).toInt(), 0, g.cells)
@@ -306,6 +324,14 @@ class SurfaceMesh(val positions: FloatArray, val indices: IntArray) {
 
     companion object {
         /**
+         * The most doublings [nearestPoint]'s search radius may go through.
+         *
+         * See the note at the loop: this is the guard against a query that is
+         * not a number, not a limit any real geometry approaches.
+         */
+        const val MAX_SEARCH_PASSES = 64
+
+        /**
          * Moller-Trumbore. Returns the ray parameter of the intersection, or
          * null when the ray misses or runs in the plane of the triangle.
          *
@@ -374,6 +400,31 @@ class SurfaceMesh(val positions: FloatArray, val indices: IntArray) {
 object Reproject {
     /** Snap every point of [stroke] back onto [surface]. */
     fun toSurface(stroke: Stroke, surface: SurfaceMesh) {
-        for (pt in stroke.pts) surface.nearestPoint(pt.p, pt.p)
+        for (pt in stroke.pts) point(pt, surface)
+    }
+
+    /**
+     * Snap ONE point back onto [surface].
+     *
+     * The single point is the unit that matters, because the tools that move
+     * points move a handful of them. Smooth was re-snapping the entire curve
+     * after every motion sample — a nearest-point query against a
+     * twelve-thousand-triangle mesh, for hundreds of points that had not
+     * moved. Measured on a desktop, on a large sketch: twenty-three
+     * milliseconds per sample with the reprojection, six tenths of one
+     * without it. Ninety-seven per cent of the work was being spent on points
+     * nobody had touched.
+     *
+     * That does not degrade gracefully. A stylus reports samples faster than
+     * the display refreshes, so the queue never drains, the UI thread never
+     * returns, and Android kills the app for not responding. "It lags and then
+     * it crashes" is one fault, not two.
+     *
+     * It was also wrong on its own terms: re-snapping a point that has not
+     * moved drags it to wherever the surface is now, so a tool aimed at one
+     * end of a curve quietly edited the other.
+     */
+    fun point(pt: StrokePoint, surface: SurfaceMesh) {
+        surface.nearestPoint(pt.p, pt.p)
     }
 }

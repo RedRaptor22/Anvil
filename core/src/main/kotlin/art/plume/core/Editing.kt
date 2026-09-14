@@ -34,6 +34,12 @@ object Editing {
     /** Nothing is masked. */
     val NO_MASK: (Vec3) -> Boolean = { false }
 
+    /**
+     * The smallest movement worth doing any work for: a thousandth of a
+     * millimetre, which is a thousandth of the smallest nib.
+     */
+    const val MOVE_EPS = 1e-6
+
     // ---- erase  (C.6) ---------------------------------------------------
 
     /**
@@ -409,6 +415,9 @@ object Editing {
             if (pts.size < 3 || !sketch.visible(st)) continue
             if (farFromDisc(camera, st, x, y, radiusPx)) continue
 
+            /* looked up once for the stroke, not once per point, and held
+               so each point can be put back on the surface as it moves */
+            val surface = reprojectOnto(st)
             var moved = false
             for (j in 1 until pts.size - 1) {
                 camera.worldToScreen(pts[j].p, s)
@@ -426,17 +435,30 @@ object Editing {
                     (pts[j - 1].p.y + pts[j + 1].p.y) * 0.5,
                     (pts[j - 1].p.z + pts[j + 1].p.z) * 0.5,
                 )
-                pts[j].p.set(
-                    pts[j].p.x + (avg.x - pts[j].p.x) * w,
-                    pts[j].p.y + (avg.y - pts[j].p.y) * w,
-                    pts[j].p.z + (avg.z - pts[j].p.z) * w,
-                )
+                val p = pts[j].p
+                val mx = (avg.x - p.x) * w
+                val my = (avg.y - p.y) * w
+                val mz = (avg.z - p.z) * w
+                /*
+                 * A NUDGE TOO SMALL TO SEE IS NOT WORTH A MESH QUERY.
+                 *
+                 * The weight falls to nothing at the rim of the brush, and a
+                 * curve that is already smooth has nowhere to go anyway — so
+                 * most of the points inside the disc, on most samples, are
+                 * asking to be moved by a fraction of a micron and then put
+                 * back on the surface at the cost of a nearest-point search.
+                 * Below a thousandth of a millimetre the point has not moved,
+                 * so it is still on the surface and there is nothing to undo
+                 * or redraw either.
+                 */
+                if (mx * mx + my * my + mz * mz < MOVE_EPS * MOVE_EPS) continue
+                p.set(p.x + mx, p.y + my, p.z + mz)
+                /* back onto the guide AS IT MOVES, and only this point: see
+                   Reproject.point for what re-snapping all of them cost */
+                surface?.let { Reproject.point(pts[j], it) }
                 moved = true
             }
-            if (moved) {
-                reprojectOnto(st)?.let { Reproject.toSurface(st, it) }
-                touched.add(st)
-            }
+            if (moved) touched.add(st)
         }
         return touched
     }
