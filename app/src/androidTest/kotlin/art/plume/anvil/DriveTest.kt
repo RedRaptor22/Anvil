@@ -161,7 +161,15 @@ class DriveTest {
             grab<GuideScene>(act, "guides").close()
             call(act, "pushGuides")
         }
-        shoot("b1-fill")
+        /* it has to turn up ON ITS OWN: the surface only draws when it is
+           asked to, and nothing after this asks */
+        var paint = 0
+        for (i in 0 until 10) {
+            paint = shoot("b1-fill").count { r, g, b -> b > 180 && b > r + 90 }
+            log("fill, look $i: $paint painted pixels")
+            if (paint > 5000) break
+        }
+        check(paint > 5000) { "the fill never appeared ($paint)" }
         orbit(500.0, -120.0)
         shoot("b2-fill-turned")
     }
