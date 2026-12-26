@@ -198,6 +198,17 @@ class MainActivity : Activity(), Gestures.Listener {
     private val density: Float by lazy { resources.displayMetrics.density }
 
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /**
+     * Reading notes, on a thread that is NOT [io].
+     *
+     * [io] is where drawings are saved, one at a time and in order. Reading a
+     * whole library takes as long as the library is big, and a save that has
+     * to wait for it is a save that is lost if the app is closed meanwhile.
+     */
+    private val reader = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "reader").apply { priority = Thread.MIN_PRIORITY + 1 }
+    }
     private val main = Handler(Looper.getMainLooper())
     private var autosavePending = false
 
@@ -455,7 +466,7 @@ class MainActivity : Activity(), Gestures.Listener {
         writeAutosave()
     }
 
-    override fun onDestroy() { super.onDestroy(); io.shutdown() }
+    override fun onDestroy() { super.onDestroy(); io.shutdown(); reader.shutdownNow() }
 
     /**
      * `UI.applyMode` runs on resize in the browser; the same trigger here is a
@@ -4528,13 +4539,16 @@ class MainActivity : Activity(), Gestures.Listener {
     private fun index(files: List<java.io.File>) {
         if (indexing) return
         indexing = true
-        io.execute {
-            for (f in files) {
+        reader.execute {
+            for ((n, f) in files.withIndex()) {
+                if (Thread.interrupted()) return@execute
                 /* the stamp is taken BEFORE the read, so a save that lands
                    during it leaves a stamp that no longer matches */
                 val at = f.lastModified(); val length = f.length()
                 val s = Document.summary(runCatching { f.readText() }.getOrDefault(""))
                 known[f.name.removeSuffix(WORK_SUFFIX)] = Known(at, length, s.title, s.curves)
+                // closed halfway through a long list, it need not start again
+                if (n % 8 == 7) writeKnown()
             }
             writeKnown()
             main.post {
@@ -4995,6 +5009,7 @@ class MainActivity : Activity(), Gestures.Listener {
                         small.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
                     }
                 }
+                main.post { if (!isDestroyed && chrome.galleryOpen()) pushHome() }
             }
         }
         surface.requestRender()
@@ -5089,7 +5104,7 @@ class MainActivity : Activity(), Gestures.Listener {
     private fun openLastWork() {
         val f = autosaveFile()
         if (!f.exists()) return
-        opening = io.submit(
+        opening = reader.submit(
             java.util.concurrent.Callable {
                 val text = runCatching { f.readText() }.getOrNull()
                 text?.let {
@@ -5098,7 +5113,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 }
             },
         )
-        io.execute { main.post { if (!isDestroyed) finishOpening() } }
+        reader.execute { main.post { if (!isDestroyed) finishOpening() } }
     }
 
     /**
@@ -5121,6 +5136,11 @@ class MainActivity : Activity(), Gestures.Listener {
         syncBrushControls()
         pushCamera(); pushGuides(); pushStrokes()
         refreshControls()
+        /* A note left by closing the app was never photographed: that happens
+           on the way to Home, and this one did not go that way. It is on the
+           canvas behind Home now, so it can be. */
+        val id = currentWorkId()
+        if (thumbFile(id).lastModified() < workFile(id).lastModified()) writeThumbnail(id)
     }
 
     private fun restoreAutosave() {

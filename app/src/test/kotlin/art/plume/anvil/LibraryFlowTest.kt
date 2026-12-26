@@ -48,6 +48,7 @@ class LibraryFlowTest {
 
     /** Let the background reads finish and their results come back. */
     private fun settle(act: MainActivity) = repeat(3) {
+        f<java.util.concurrent.ExecutorService>(act, "reader").submit {}.get()
         f<java.util.concurrent.ExecutorService>(act, "io").submit {}.get()
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -98,6 +99,28 @@ class LibraryFlowTest {
         f<Chrome>(act, "chrome").setGallery(false)
         act.onDrawBegin(400f, 395f, 0.5f, 0f, 0f)
         assertEquals("the pen went down on an empty canvas", 2, f<Sketch>(act, "sketch").strokes.size)
+    }
+
+    /**
+     * Reading the shelf shared a queue with saving, for one evening: every
+     * note drawn while it was still reading was gone when the app closed.
+     */
+    @Test
+    fun `reading the shelf never touches the queue that saves`() {
+        val id = savedNote().name.removeSuffix(".plume.json")
+        val act = launch()
+        settle(act)
+        f<MutableMap<String, Any>>(act, "known").clear()
+        val busy = java.util.concurrent.CountDownLatch(1)
+        f<java.util.concurrent.ExecutorService>(act, "io").submit { busy.await() }
+        try {
+            call(act, "listWorks")
+            f<java.util.concurrent.ExecutorService>(act, "reader").submit {}.get()
+            assertTrue(
+                "it was read on the thread that saves drawings",
+                id in f<MutableMap<String, Any>>(act, "known"),
+            )
+        } finally { busy.countDown() }
     }
 
     @Test

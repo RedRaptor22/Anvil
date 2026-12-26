@@ -395,6 +395,26 @@ class DocumentTest {
 
     // ---- the JSON layer itself -------------------------------------------------
 
+    /** The short way through a number has to land on the same bit as the long one. */
+    @Test
+    fun `numbers are read exactly`() {
+        val rnd = java.util.Random(7)
+        val cases = ArrayList(listOf(
+            "0", "-0", "0.0", "-0.000001", "1", "12.5", "100000000000000", "999999999999999",
+            "0.1", "0.3", "1e5", "-1.5E-3", "1234567890123456789", "0.1234567890123456789", "123456.789012",
+        ))
+        repeat(20_000) {
+            cases.add(java.math.BigDecimal.valueOf(rnd.nextLong() % 1_000_000_000_000L, rnd.nextInt(10)).toPlainString())
+        }
+        for (c in cases) {
+            val got = Json.parse("[$c]").asArray()!!.items[0].asDouble()!!
+            assertEquals(c.toDouble().toRawBits(), got.toRawBits(), "$c was read as $got")
+        }
+        for (bad in listOf("[1.2.3]", "[1-2]", "[.]", "[-]")) {
+            assertTrue(runCatching { Json.parse(bad) }.isFailure, "$bad was accepted")
+        }
+    }
+
     @Test
     fun `json survives a round trip, including the awkward parts`() {
         val o = JsonObject()

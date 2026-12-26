@@ -247,6 +247,34 @@ object Json {
 
         fun number(): JsonNumber {
             val start = at
+            /*
+             * A drawing is almost entirely numbers like -0.123457, and
+             * toDoubleOrNull puts each one through a regular expression first:
+             * most of the time it took to open a file. Up to fifteen digits
+             * and a power of ten both fit a Double exactly, so one division
+             * gives the same answer to the last bit. Anything longer, or with
+             * an exponent, goes the long way.
+             */
+            val minus = peek() == '-'
+            var k = if (minus) at + 1 else at
+            var digits = 0L; var count = 0; var places = -1
+            while (k < s.length) {
+                val c = s[k]
+                if (c in '0'..'9') {
+                    digits = digits * 10 + (c - '0'); count++
+                    if (places >= 0) places++
+                    if (count > 15) break
+                } else if (c == '.' && places < 0) places = 0
+                else break
+                k++
+            }
+            val ended = k >= s.length || (s[k] != 'e' && s[k] != 'E' && s[k] != '.' &&
+                s[k] != '-' && s[k] != '+' && !s[k].isDigit())
+            if (ended && count in 1..15) {
+                at = k
+                val v = if (places > 0) digits / POWERS[places] else digits.toDouble()
+                return JsonNumber(if (minus) -v else v)
+            }
             if (peek() == '-' || peek() == '+') at++
             while (at < s.length && (s[at].isDigit() || s[at] == '.' ||
                     s[at] == 'e' || s[at] == 'E' || s[at] == '-' || s[at] == '+')
@@ -255,6 +283,13 @@ object Json {
             return JsonNumber(
                 text.toDoubleOrNull() ?: throw JsonException("bad number at $start: $text"),
             )
+        }
+
+        private companion object {
+            val POWERS = DoubleArray(16).also {
+                it[0] = 1.0
+                for (i in 1..15) it[i] = it[i - 1] * 10.0
+            }
         }
 
         fun peek(): Char = if (done) ' ' else s[at]
