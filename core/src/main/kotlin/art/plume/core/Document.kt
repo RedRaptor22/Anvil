@@ -617,26 +617,27 @@ object Document {
         val carried: Carried? = null,
     )
 
+    /** What a shelf says about a document: its own name, and how much is in it. */
+    class Summary(val title: String?, val curves: Int)
+
+    /**
+     * The [Summary] of a saved document, without building it.
+     *
+     * It still has to READ all of it: the text is parsed to the end, which for
+     * a large drawing is most of the cost of opening it. So this belongs off
+     * the UI thread, with the answer kept. It was two functions that each
+     * parsed the whole file, called for every note you own, before the app had
+     * drawn anything at all.
+     */
+    fun summary(text: String): Summary = runCatching {
+        val root = Json.parse(text).asObject()
+        Summary(root?.str("title")?.takeIf { it.isNotBlank() }, root?.arr("strokes")?.size ?: 0)
+    }.getOrDefault(Summary(null, 0))
+
     /**
      * Read a document into [sketch] and [guides], moving [camera] to where it
      * was saved. Both are cleared first: opening a file replaces the drawing.
      */
-    /**
-     * How many curves a saved document holds, without building it.
-     *
-     * The gallery lists every work it can find, and restoring each one to
-     * count its curves would mean parsing every sketch you have ever made to
-     * draw one screen. This reads the array's length and stops.
-     */
-    fun curveCount(text: String): Int = runCatching {
-        Json.parse(text).asObject()?.arr("strokes")?.size ?: 0
-    }.getOrDefault(0)
-
-    /** A saved document's own name, when it has been given one. */
-    fun titleOf(text: String): String? = runCatching {
-        Json.parse(text).asObject()?.str("title")?.takeIf { it.isNotBlank() }
-    }.getOrNull()
-
     fun restore(
         text: String,
         sketch: Sketch,

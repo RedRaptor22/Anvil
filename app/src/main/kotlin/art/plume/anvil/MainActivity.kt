@@ -410,11 +410,12 @@ class MainActivity : Activity(), Gestures.Listener {
            on its own — so it asks */
         renderer.needsFrame = { surface.requestRender() }
         history.addListener { refreshControls() }
-        restoreAutosave()
+        openLastWork()
         refreshGroups()
         refreshResources()
         pushLiquify()
         readLibrary()
+        readKnown()
         /*
          * THE APP OPENS ON HOME. ALWAYS.
          *
@@ -2544,6 +2545,7 @@ class MainActivity : Activity(), Gestures.Listener {
             diagValues["tilt"] = String.format("%.2f / %.2f", tiltAz, tiltAlt)
             pushDiag()
         }
+        finishOpening()
         camera.killSpin()
         dragMoved = false
         dragStartX = x; dragStartY = y
@@ -2608,12 +2610,14 @@ class MainActivity : Activity(), Gestures.Listener {
 
             Tool.ERASE, Tool.VACUUM -> {
                 dragStrokes = ArrayList(sketch.strokes)
+                eraseStride.reset()
                 stepDestructive(x.toDouble(), y.toDouble())
             }
 
             Tool.SMOOTH -> {
                 dragTargets = ArrayList(sketch.strokes)
                 dragPositions = Editing.snapshot(dragTargets!!)
+                dragMask = Editing.oncePerPoint(mask())
                 smoothStride.reset()
                 stepSmooth(x.toDouble(), y.toDouble())
             }
@@ -2633,6 +2637,7 @@ class MainActivity : Activity(), Gestures.Listener {
                     else maxOf(24.0, camera.worldToPx(sizeMM * MM * 0.5) * 4)
                 dragTargets = sel
                 dragPositions = Editing.snapshot(sel)
+                dragMask = Editing.oncePerPoint(mask())
                 /* the first touch of a session is what fixes the "before" */
                 if (liquifyBase == null) {
                     liquifyTargets = sel
@@ -2684,11 +2689,12 @@ class MainActivity : Activity(), Gestures.Listener {
             Tool.SMOOTH -> stepSmooth(x.toDouble(), y.toDouble())
             Tool.LIQUIFY -> {
                 dragTargets?.let {
-                    Liquify.step(
-                        it, camera, liquifyCfg,
-                        lastPen.x, lastPen.y, x.toDouble(), y.toDouble(), mask(),
+                    refreshStrokeMeshes(
+                        Liquify.step(
+                            it, camera, liquifyCfg,
+                            lastPen.x, lastPen.y, x.toDouble(), y.toDouble(), dragMask,
+                        ),
                     )
-                    refreshStrokeMeshes(it)
                 }
             }
             Tool.SELECT -> sweep?.step(sketch, camera, x.toDouble(), y.toDouble(), mask())
@@ -2984,17 +2990,19 @@ class MainActivity : Activity(), Gestures.Listener {
      * orange as the starting line the finished guide keeps.
      *
      * So: the round nib, because a blade rolls and a construction line should
-     * not; [Tune.GUIDE_LINE_MM] thick whatever the brush size is, because the
-     * brush size is about paint; no pressure target, because a line that
+     * not; [Tune.GUIDE_LINE_DP] wide on screen whatever the brush size or the
+     * zoom, because those are about paint; no pressure target, because a line that
      * tapers where you pressed lightly reads as a mark rather than a
      * measurement; and Shadeless, so it keeps one colour all the way round
      * instead of picking up the lamp and being mistaken for a tube.
      */
-    private fun constructionStroke(): Stroke {
+    private fun constructionStroke(x: Float, y: Float): Stroke {
+        val at = camera.planePoint(x.toDouble(), y.toDouble(), scratch) ?: camera.pivot
+        val widthPx = Tune.GUIDE_LINE_DP * resources.displayMetrics.density
         val s = Stroke(
             brush = "pen",
             color = Tune.GUIDE_LINE,
-            baseRadius = Tune.GUIDE_LINE_MM * MM * 0.5,
+            baseRadius = widthPx * camera.pxToWorldAt(at) * 0.5,
             opacity = 1.0,
         )
         s.pressureTarget = "none"
@@ -3004,7 +3012,7 @@ class MainActivity : Activity(), Gestures.Listener {
 
     private fun beginStroke(x: Float, y: Float, pressure: Float) {
         val construction = shapingTool(tool)
-        val s = if (construction) constructionStroke() else Stroke(
+        val s = if (construction) constructionStroke(x, y) else Stroke(
             brush = brush, color = color, baseRadius = sizeMM * MM * 0.5, opacity = opacity,
         )
         /*
@@ -3328,7 +3336,7 @@ class MainActivity : Activity(), Gestures.Listener {
                the section. */
             val pt = StrokePoint(
                 hit.point.copy(), pressure = pressure.toDouble(),
-                nrm = hit.normal.copy(),
+                nrm = GuidePainting.sameSideAs(hit, s.pts.lastOrNull()?.nrm),
             )
             pt.surf = hit.frame          // spent by the freeze, after it trims the nib
             s.pts.add(pt)
@@ -3367,10 +3375,15 @@ class MainActivity : Activity(), Gestures.Listener {
 
     // ---- the destructive tools ---------------------------------------------
 
+    /** The eraser sweeps a disc as Smooth does, and is paced the same way. */
+    private val eraseStride = BrushStride()
+
     private fun stepDestructive(x: Double, y: Double) {
         val m = mask()
         if (tool == Tool.ERASE) {
-            Editing.eraseScreen(sketch, camera, x, y, camera.worldToPx(eraseMM * MM * 0.5), m)
+            val rPx = camera.worldToPx(eraseMM * MM * 0.5)
+            if (!eraseStride.bite(x, y, rPx, System.nanoTime())) return
+            Editing.eraseScreen(sketch, camera, x, y, rPx, m)
         } else {
             Editing.vacuumAt(sketch, camera, x, y, m)
         }
@@ -3384,12 +3397,18 @@ class MainActivity : Activity(), Gestures.Listener {
      */
     private val smoothStride = BrushStride()
 
+    /** What this drag may not touch, worked out once per point — [Editing.oncePerPoint]. */
+    private var dragMask: (Vec3) -> Boolean = Editing.NO_MASK
+
+    /** The guide a curve was painted on, if it is still here. */
+    private fun surfaceUnder(st: Stroke) = guides.byId(st.guideId ?: -1)?.surface?.mesh
+
     private fun stepSmooth(x: Double, y: Double) {
         val rPx = maxOf(12.0, camera.worldToPx(sizeMM * MM * 0.5) * 3)
         if (!smoothStride.bite(x, y, rPx, System.nanoTime())) return
         val touched = Editing.smoothStep(
-            sketch, camera, x, y, rPx, mask(),
-            reprojectOnto = { st -> guides.byId(st.guideId ?: -1)?.surface?.mesh },
+            sketch, camera, x, y, rPx, dragMask,
+            reprojectOnto = ::surfaceUnder,
         )
         refreshStrokeMeshes(touched)
     }
@@ -3435,11 +3454,28 @@ class MainActivity : Activity(), Gestures.Listener {
     private fun commitPointChange(label: String) {
         val targets = dragTargets ?: return
         val before = dragPositions ?: return
-        if (!dragMoved) return
+        if (tool == Tool.SMOOTH) Editing.settle(targets, before, ::surfaceUnder)
+        /*
+         * ASK THE POINTS, NOT THE PEN. This returned early unless the pen had
+         * travelled, but Smooth and Comb both work on a pen held still: the
+         * curve changed on screen, nothing was recorded, and the next undo
+         * took back the step before it instead.
+         *
+         * And only the curves that changed are kept. Smooth is offered the
+         * whole sketch, so every dab held two copies of every point in it.
+         */
+        val changed = Editing.changedSince(targets, before)
+        if (changed.isEmpty()) return
+        commitPoints(label, changed.map { targets[it] }, changed.map { before[it] })
+    }
+
+    private fun commitPoints(label: String, targets: List<Stroke>, before: List<List<Vec3>>) {
         val after = Editing.snapshot(targets)
+        refreshStrokeMeshes(targets)
         history.push(
             Step(
-                label, cost = targets.sumOf { it.pts.size },
+                /* both ends of it are held */
+                label, cost = targets.sumOf { it.pts.size } * 2,
                 onRedo = { restorePoints(targets, after) },
                 onUndo = { restorePoints(targets, before) },
             ),
@@ -4115,6 +4151,7 @@ class MainActivity : Activity(), Gestures.Listener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        finishOpening()
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         when (requestCode) {
@@ -4199,6 +4236,7 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     private fun currentDocumentText(): String {
+        finishOpening()
         docTool.brush = brush
         docTool.color = color
         docTool.sizeMM = sizeMM
@@ -4344,9 +4382,9 @@ class MainActivity : Activity(), Gestures.Listener {
     class Work(
         val id: String,
         val title: String,
-        val curves: Int,
+        /** Null until the note has been read once. */
+        val curves: Int?,
         val modified: Long,
-        val thumb: java.io.File?,
     )
 
     // ---- the library: folders, and which one a note is in -------------------
@@ -4415,7 +4453,7 @@ class MainActivity : Activity(), Gestures.Listener {
         }
         root.put("notes", ns)
         val text = root.write()
-        io.execute { runCatching { libraryFile().writeText(text) } }
+        io.execute { runCatching { writeWhole(libraryFile(), text) } }
     }
 
     /** Every folder and every note, as the home screen wants them. */
@@ -4436,7 +4474,7 @@ class MainActivity : Activity(), Gestures.Listener {
             out.add(
                 Library.Item(
                     w.id, noteName[w.id] ?: w.title, Library.Kind.NOTE, parent,
-                    createdOf(w.id), w.modified, w.curves,
+                    createdOf(w.id), w.modified, w.curves ?: -1,
                 ),
             )
         }
@@ -4456,22 +4494,99 @@ class MainActivity : Activity(), Gestures.Listener {
      * one that goes stale — a work deleted by the system, or restored from a
      * backup, would still be listed by an index and would not be listed here.
      */
-    private fun listWorks(): List<Work> =
-        worksDir().listFiles { f -> f.name.endsWith(".plume.json") }
-            ?.mapNotNull { f ->
-                val id = f.name.removeSuffix(".plume.json")
-                val text = runCatching { f.readText() }.getOrNull() ?: return@mapNotNull null
-                val n = Document.curveCount(text)
-                Work(
-                    id = id,
-                    title = Document.titleOf(text) ?: readableDate(id),
-                    curves = n,
-                    modified = f.lastModified(),
-                    thumb = thumbFile(id).takeIf { it.exists() },
-                )
+    private class Known(
+        val modified: Long, val length: Long, val title: String?, val curves: Int,
+    ) {
+        fun describes(f: java.io.File) = modified == f.lastModified() && length == f.length()
+    }
+
+    /** What each note said about itself when it was last read. */
+    private val known = java.util.concurrent.ConcurrentHashMap<String, Known>()
+    private var indexing = false
+
+    /**
+     * Every note there is, WITHOUT READING ANY OF THEM.
+     *
+     * This used to read and parse every note in full, twice, on the UI thread,
+     * and it is called on the way to the first frame. The app opened more
+     * slowly with every drawing made in it, behind a black window, until
+     * Android offered to close it. The list comes from the directory; the
+     * title and the count come from the last time the file was read; and
+     * whatever has changed since is read in the background and filled in.
+     */
+    private fun listWorks(): List<Work> {
+        val files = worksDir().listFiles { f -> f.name.endsWith(WORK_SUFFIX) } ?: return emptyList()
+        val unread = files.filter { known[it.name.removeSuffix(WORK_SUFFIX)]?.describes(it) != true }
+        if (unread.isNotEmpty()) index(unread)
+        return files.map { f ->
+            val id = f.name.removeSuffix(WORK_SUFFIX)
+            val k = known[id]
+            Work(id, k?.title ?: readableDate(id), k?.curves, f.lastModified())
+        }.sortedByDescending { it.modified }
+    }
+
+    private fun index(files: List<java.io.File>) {
+        if (indexing) return
+        indexing = true
+        io.execute {
+            for (f in files) {
+                /* the stamp is taken BEFORE the read, so a save that lands
+                   during it leaves a stamp that no longer matches */
+                val at = f.lastModified(); val length = f.length()
+                val s = Document.summary(runCatching { f.readText() }.getOrDefault(""))
+                known[f.name.removeSuffix(WORK_SUFFIX)] = Known(at, length, s.title, s.curves)
             }
-            ?.sortedByDescending { it.modified }
-            ?: emptyList()
+            writeKnown()
+            main.post {
+                indexing = false
+                if (!isDestroyed && chrome.galleryOpen()) pushHome()
+            }
+        }
+    }
+
+    private fun knownFile() = java.io.File(cacheDir, "notes.json")
+
+    private fun readKnown() {
+        val root = runCatching { Json.parse(knownFile().readText()).asObject() }.getOrNull() ?: return
+        root.arr("notes")?.items?.forEach { v ->
+            val o = v.asObject() ?: return@forEach
+            val id = o.str("id") ?: return@forEach
+            known[id] = Known(
+                o.num("modified", 0.0).toLong(), o.num("length", -1.0).toLong(),
+                o.str("title"), o.int("curves", 0),
+            )
+        }
+    }
+
+    private fun writeKnown() {
+        val list = JsonArray()
+        for ((id, k) in known) {
+            if (!workFile(id).exists()) { known.remove(id); continue }
+            val o = JsonObject().put("id", id)
+                .put("modified", k.modified.toDouble()).put("length", k.length.toDouble())
+                .put("curves", k.curves)
+            k.title?.let { o.put("title", it) }
+            list.add(o)
+        }
+        runCatching { knownFile().writeText(JsonObject().put("notes", list).write()) }
+    }
+
+    /**
+     * All of [text], or the file as it was.
+     *
+     * Writing over a file empties it first, so an app killed at that moment —
+     * and being killed in the background is ordinary life for an Android app —
+     * leaves half a drawing where a whole one was. This one is written beside
+     * it and takes its place only once it is all there.
+     */
+    private fun writeWhole(into: java.io.File, text: String) {
+        val part = java.io.File(into.path + ".part")
+        java.io.FileOutputStream(part).use {
+            it.write(text.toByteArray())
+            it.fd.sync()
+        }
+        if (!part.renameTo(into)) throw java.io.IOException("could not replace ${into.name}")
+    }
 
 
     // ---- home: what its buttons do ------------------------------------------
@@ -4511,7 +4626,9 @@ class MainActivity : Activity(), Gestures.Listener {
             } else {
                 Chrome.HomeItem(
                     item.id, item.name, folder = false, count = item.curves,
-                    subtitle = getString(R.string.gallery_curves, item.curves),
+                    subtitle = if (item.curves < 0) "" else {
+                        getString(R.string.gallery_curves, item.curves)
+                    },
                     thumbs = listOfNotNull(thumbFile(item.id).takeIf { it.exists() }?.path),
                 )
             }
@@ -4581,7 +4698,7 @@ class MainActivity : Activity(), Gestures.Listener {
             if (at.kind == Library.Kind.FOLDER) continue      // one thing at a time
             val text = runCatching { workFile(id).readText() }.getOrNull() ?: continue
             val fresh = newWorkId() + "-" + made
-            runCatching { workFile(fresh).writeText(text) }
+            runCatching { writeWhole(workFile(fresh), text) }
             runCatching {
                 if (thumbFile(id).exists()) thumbFile(id).copyTo(thumbFile(fresh), overwrite = true)
             }
@@ -4639,7 +4756,8 @@ class MainActivity : Activity(), Gestures.Listener {
             if (!r.ok) continue
             saved += Simplify.sketch(sk)
             runCatching {
-                workFile(id).writeText(
+                writeWhole(
+                    workFile(id),
                     Document.toJsonText(sk, GuideScene(), Camera().apply { resize(800, 800) }),
                 )
             }
@@ -4687,6 +4805,7 @@ class MainActivity : Activity(), Gestures.Listener {
      * quietly taking twenty notes with it.
      */
     private fun deleteLibrary(ids: List<String>) {
+        finishOpening()
         val items = libraryItems()
         val doomed = LinkedHashSet<String>()
         for (id in ids) {
@@ -4752,6 +4871,7 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     private fun openWork(id: String?) {
+        finishOpening()
         /* nothing half-made crosses from one note to the next */
         endTransientEditing()
         /*
@@ -4765,7 +4885,11 @@ class MainActivity : Activity(), Gestures.Listener {
          * this one waits.
          */
         saveWorkNow(currentWorkId())
-        writeThumbnail(currentWorkId())
+        /* The picture of the note being left was taken when Home opened over
+           it. One asked for here is answered by the NEXT frame, and by then
+           the drawing on it is the wrong one — so one still outstanding is
+           dropped, not saved under the old note's name. */
+        renderer.dropSnapshot()
 
         val target = id ?: newWorkId()
         /* a new note lands in the folder you were looking at, which is what
@@ -4831,10 +4955,12 @@ class MainActivity : Activity(), Gestures.Listener {
      * arriving a session later.
      */
     private fun saveWorkNow(id: String) {
+        // still being read, so nothing can have changed it
+        if (opening != null) return
         val file = workFile(id)
         if (documentIsEmpty() && !file.exists()) return
         val text = currentDocumentText()
-        val ok = runCatching { file.writeText(text) }.isSuccess
+        val ok = runCatching { writeWhole(file, text) }.isSuccess
         setSaveState(if (ok) 0 else 2)
     }
 
@@ -4896,10 +5022,26 @@ class MainActivity : Activity(), Gestures.Listener {
         setSaveState(1)
         if (autosavePending) return
         autosavePending = true
-        main.postDelayed({ autosavePending = false; writeAutosave() }, 500)
+        main.postDelayed(::autosaveWhenIdle, 500)
+    }
+
+    /**
+     * Turning the drawing into text takes the UI thread, for longer the more
+     * there is of it, so it waits for the pen to be up. "Half a second after
+     * the last stroke" is very often the middle of the next one.
+     */
+    private fun autosaveWhenIdle() {
+        if (live != null || dragTargets != null || dragStrokes != null) {
+            main.postDelayed(::autosaveWhenIdle, 250)
+            return
+        }
+        autosavePending = false
+        writeAutosave()
     }
 
     private fun writeAutosave() {
+        // still being read, so nothing can have changed it
+        if (opening != null) return
         /* resolved first: the guard needs to know whether this note already
            has a file — see saveWorkNow for why that decides it */
         val into = autosaveFile()
@@ -4920,7 +5062,7 @@ class MainActivity : Activity(), Gestures.Listener {
          * before the next one's begins.
          */
         io.execute {
-            val ok = runCatching { into.writeText(text) }.isSuccess
+            val ok = runCatching { writeWhole(into, text) }.isSuccess
             /*
              * A save you were told about that then quietly did not happen is
              * the one failure a sketchbook must never have, so the dot reports
@@ -4930,13 +5072,77 @@ class MainActivity : Activity(), Gestures.Listener {
         }
     }
 
+    /** A document read into a model of its own, waiting to be put on screen. */
+    private class Opened(
+        val sketch: Sketch, val guides: GuideScene, val camera: Camera, val result: Document.Restored,
+    )
+
+    /** The last note, still being read. Null once it is on screen. */
+    private var opening: java.util.concurrent.Future<Opened?>? = null
+
+    /**
+     * Start reading the last note, and let the app open meanwhile.
+     *
+     * Home covers the canvas at launch, so there is nothing to wait FOR — but
+     * onCreate waited, and nothing at all is drawn until onCreate returns.
+     */
+    private fun openLastWork() {
+        val f = autosaveFile()
+        if (!f.exists()) return
+        opening = io.submit(
+            java.util.concurrent.Callable {
+                val text = runCatching { f.readText() }.getOrNull()
+                text?.let {
+                    val sk = Sketch(); val gs = GuideScene(); val cam = Camera()
+                    Opened(sk, gs, cam, Document.restore(it, sk, gs, cam))
+                }
+            },
+        )
+        io.execute { main.post { if (!isDestroyed) finishOpening() } }
+    }
+
+    /**
+     * Put it on screen — waiting for it, if it is not ready.
+     *
+     * Called by everything that is about to read the document or change it, so
+     * none of them can act on the empty canvas standing in for a drawing that
+     * is on its way. The one that matters most is a save.
+     */
+    private fun finishOpening() {
+        val waiting = opening ?: return
+        opening = null
+        val got = runCatching { waiting.get() }.getOrNull()
+        if (got == null || !got.result.ok) { setAside(autosaveFile()); return }
+        sketch.become(got.sketch)
+        guides.become(got.guides)
+        camera.standAs(got.camera)
+        adoptTool(got.result)
+        refreshResources()
+        syncBrushControls()
+        pushCamera(); pushGuides(); pushStrokes()
+        refreshControls()
+    }
+
     private fun restoreAutosave() {
         val f = autosaveFile()
         if (!f.exists()) return
-        val text = runCatching { f.readText() }.getOrNull() ?: return
-        val r = Document.restore(text, sketch, guides, camera)
-        if (!r.ok) return
+        val r = runCatching { Document.restore(f.readText(), sketch, guides, camera) }.getOrNull()
+        if (r == null || !r.ok) { setAside(f); return }
         adoptTool(r)
+    }
+
+    /**
+     * A note that will not open is MOVED OUT OF THE WAY, never left in it.
+     *
+     * The canvas it did not open onto is empty, and an empty canvas is a
+     * perfectly good drawing as far as the next autosave can tell: it was
+     * written straight over the file that could not be read, half a second
+     * after failing to read it. A damaged drawing may still be recovered and
+     * one from a newer version is not damaged at all.
+     */
+    private fun setAside(f: java.io.File) {
+        val kept = java.io.File(f.path + ".unreadable")
+        if (f.exists() && f.renameTo(kept)) toast(getString(R.string.work_unreadable, kept.name))
     }
 
     // ---- keeping the screen in step -------------------------------------------
@@ -5196,6 +5402,8 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     private companion object {
+        const val WORK_SUFFIX = ".plume.json"
+
         /** The eraser's ring: neutral, because a rubber has no colour. */
         private const val ERASER_RING = 0xFF9AA0A6.toInt()
 

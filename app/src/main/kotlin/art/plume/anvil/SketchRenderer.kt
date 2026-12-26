@@ -17,6 +17,7 @@ import art.plume.core.Mat4
 import art.plume.core.Material
 import art.plume.core.MeshData
 import art.plume.core.Rgba
+import art.plume.core.ScreenLine
 import art.plume.core.ShadowFit
 import art.plume.core.Stroke
 import art.plume.core.StrokeGeometry
@@ -57,7 +58,24 @@ import kotlin.math.min
 class SketchRenderer : GLSurfaceView.Renderer {
 
     private val strokes = ArrayList<Stroke>()
+
+    /**
+     * The mesh on the GPU for each curve. GL THREAD ONLY.
+     *
+     * A HashMap has no opinion about threads until two of them change it at
+     * once, and then it can lose an entry, throw, or never return. The UI
+     * thread used to take entries out of this one (under a lock the GL thread
+     * was not holding) whenever a curve moved, while the GL thread was putting
+     * them in. Drawing hardly ever did both together; Smooth did it for every
+     * curve under the brush on every sample. The UI now only says WHICH curves
+     * are stale, in [stale], and the GL thread does the taking out.
+     */
     private val uploaded = HashMap<Stroke, Buffers>()
+
+    /** Curves whose mesh is out of date or gone. Guarded by [strokes]. */
+    private val stale = java.util.Collections.newSetFromMap(
+        java.util.IdentityHashMap<Stroke, Boolean>(),
+    )
 
     private var live: LiveStroke? = null
     private var liveBuffers: LiveBuffers? = null
@@ -113,6 +131,13 @@ class SketchRenderer : GLSurfaceView.Renderer {
     private var uFogNear = 0; private var uFogFar = 0
     private var uShade = 0; private var uGlow = 0
     private var uGrit = 0; private var uSelect = 0; private var uFade = 0
+    private var uInk = 0; private var uLayer = 0; private var uThick = 0; private var uClip = 0
+
+    /** The nearest see-through ink at each pixel — see [drawSeeThrough]. */
+    private var inkFbo = 0
+    private var inkDepthTex = 0
+    private var inkW = 0
+    private var inkH = 0
     private var uCutout = 0; private var uBackground = 0
     private var uPattern = 0; private var uPatI = 0; private var uPatA = 0
     private var uPatC = 0
@@ -157,7 +182,6 @@ class SketchRenderer : GLSurfaceView.Renderer {
      */
     private var anchorLine: FloatArray? = null
     private var anchorBuffers: LineBuffers? = null
-    private var anchorDirty = false
 
     fun setAnchorLine(pts: List<Vec3>?): Unit = synchronized(strokes) {
         anchorLine = pts?.takeIf { it.size >= 2 }?.let { list ->
@@ -169,7 +193,6 @@ class SketchRenderer : GLSurfaceView.Renderer {
                 }
             }
         }
-        anchorDirty = true
     }
 
     /** A screen-space polyline drawn over everything: the lasso boundary. */
@@ -331,6 +354,11 @@ class SketchRenderer : GLSurfaceView.Renderer {
         uGrit = GLES30.glGetUniformLocation(program, "uGrit")
         uSelect = GLES30.glGetUniformLocation(program, "uSelect")
         uFade = GLES30.glGetUniformLocation(program, "uFade")
+        uInk = GLES30.glGetUniformLocation(program, "uInk")
+        uLayer = GLES30.glGetUniformLocation(program, "uLayer")
+        uThick = GLES30.glGetUniformLocation(program, "uThick")
+        uClip = GLES30.glGetUniformLocation(program, "uClip")
+        inkFbo = 0
         uCutout = GLES30.glGetUniformLocation(program, "uCutout")
         uBackground = GLES30.glGetUniformLocation(program, "uBackground")
         uPattern = GLES30.glGetUniformLocation(program, "uPattern")
@@ -397,6 +425,15 @@ class SketchRenderer : GLSurfaceView.Renderer {
          * holds those numbers.
          */
         uploaded.clear()
+        /* the starting line and the mirror fold were missing from this list.
+           Coming back from another app they drew whatever buffer had been
+           given their old number, and the deletions still queued for the dead
+           context were carried out on the new one's buffers. */
+        synchronized(strokes) {
+            stale.clear(); pendingDelete.clear()
+            anchorBuffers = null
+            foldFill = null; foldEdge = null; foldAxis = null
+        }
         liveBuffers = null
         overlayBuffers = null
         overlayCapacity = 0
@@ -507,6 +544,9 @@ class SketchRenderer : GLSurfaceView.Renderer {
     fun requestSnapshot(callback: (android.graphics.Bitmap?) -> Unit) {
         synchronized(matrixLock) { snapshotWanted = callback }
     }
+
+    /** Forget a picture asked for and not yet taken. */
+    fun dropSnapshot() = synchronized(matrixLock) { snapshotWanted = null }
 
     private fun takeSnapshotIfAsked() {
         val cb = synchronized(matrixLock) { snapshotWanted.also { snapshotWanted = null } } ?: return
@@ -1058,27 +1098,28 @@ class SketchRenderer : GLSurfaceView.Renderer {
      * legible, because a landmark you have to hunt for is not one.
      */
     private fun drawAnchorLine(m: FloatArray) {
-        val pts = synchronized(strokes) {
-            if (anchorDirty) { releaseAnchor(); anchorDirty = false }
-            anchorLine
-        } ?: return
+        val pts = synchronized(strokes) { anchorLine } ?: return
 
-        val n = pts.size / 3
-        val b = anchorBuffers
-            ?: uploadFlat(pts, 0f, 1f, FloatArray(n * 3).also {
-                for (i in 0 until n) {
-                    it[i * 3] = ORANGE_R; it[i * 3 + 1] = ORANGE_G; it[i * 3 + 2] = ORANGE_B
-                }
-            }).also { anchorBuffers = it }
+        val tri = ScreenLine.ribbon(
+            pts, m, viewW, viewH, (Tune.GUIDE_LINE_DP * density).toFloat(),
+        )
+        if (tri.isEmpty()) return
+        val n = tri.size / 3
+        val col = FloatArray(n * 4)
+        for (i in 0 until n) {
+            col[i * 4] = ORANGE_R; col[i * 4 + 1] = ORANGE_G; col[i * 4 + 2] = ORANGE_B
+            col[i * 4 + 3] = 1f
+        }
+        val b = anchorBuffers ?: newOverlayBuffers().also { anchorBuffers = it }
+        arrayBuffer(b.vbo, tri, GLES30.GL_DYNAMIC_DRAW)
+        arrayBuffer(b.cbo, col, GLES30.GL_DYNAMIC_DRAW)
 
+        val o = FloatArray(16)
+        Mat4.orthographic(0.0, viewW.toDouble(), viewH.toDouble(), 0.0, -1.0, 1.0, orthoM)
+        orthoM.into(o)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-        drawFlat(m, b, GLES30.GL_LINE_STRIP)
+        drawFlat(o, LineBuffers(b.vbo, b.cbo, n), GLES30.GL_TRIANGLES)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-    }
-
-    private fun releaseAnchor() {
-        anchorBuffers?.let { pendingDelete.add(it.vbo); pendingDelete.add(it.cbo) }
-        anchorBuffers = null
     }
 
     private fun releaseFold() {
@@ -1155,7 +1196,7 @@ class SketchRenderer : GLSurfaceView.Renderer {
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         GLES30.glDepthMask(false)
-        for ((i, s) in list.withIndex()) if (pass(s) == BLENDED) drawStroke(s, l.shaded, i, list.size)
+        drawSeeThrough(list, l.shaded)
 
         /*
          * FACT (C.5): "a Glow material enables glowing lines" — additive
@@ -1212,6 +1253,95 @@ class SketchRenderer : GLSurfaceView.Renderer {
         GLES30.glPolygonOffset(0f, 0f)
         GLES30.glDepthMask(true)
         GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    /**
+     * SEE-THROUGH INK, WITH THE NEAR INK OVER THE FAR INK.
+     *
+     * Translucent curves cannot write depth, or a second pencil stroke would
+     * erase the first instead of darkening it. So they were laid down in the
+     * order they were DRAWN, wherever they were: paint the front of a shape
+     * and then the back, and the back came out over the front — from one side
+     * only, which is why turning the object made it come and go. It takes a
+     * pencil, any opacity under a hundred, or a faded group, and it has nothing
+     * to do with how precise the depth buffer is.
+     *
+     * Sorting whole curves does not answer it, because one curve can go all
+     * the way round. So it is sorted per pixel, into two layers. The nearest
+     * see-through ink is found first, on its own. Then everything BEHIND that
+     * is painted, and then the front ink over it. Within a layer the order is
+     * still the order you drew in, so shading over your own shading builds up
+     * exactly as it did: a curve counts as the same layer until it is further
+     * back than its own thickness can explain.
+     */
+    private fun drawSeeThrough(list: List<Stroke>, shadedNow: Boolean) {
+        if (list.none { pass(it) == BLENDED }) return
+        ensureInkTarget()
+
+        val was = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, was, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, inkFbo)
+        GLES30.glDepthMask(true)
+        GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT)
+        fun ink() {
+            for ((i, s) in list.withIndex()) if (pass(s) == BLENDED) drawStroke(s, shadedNow, i, list.size)
+        }
+        ink()
+
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, was[0])
+        GLES30.glDepthMask(false)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inkDepthTex)
+        GLES30.glUniform1i(uInk, 2)
+        synchronized(matrixLock) {
+            GLES30.glUniform3f(
+                uClip, camNear.toFloat(), camFar.toFloat(), if (camOrtho) 1f else 0f,
+            )
+        }
+        GLES30.glUniform1f(uLayer, LAYER_BEHIND)
+        ink()
+        GLES30.glUniform1f(uLayer, LAYER_FRONT)
+        ink()
+        GLES30.glUniform1f(uLayer, 0f)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+    }
+
+    private fun ensureInkTarget() {
+        if (inkFbo != 0 && inkW == viewW && inkH == viewH) return
+        if (inkFbo != 0) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(inkFbo), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(inkDepthTex), 0)
+        }
+        inkW = viewW; inkH = viewH
+        val was = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, was, 0)
+        val id = IntArray(1)
+        GLES30.glGenTextures(1, id, 0)
+        inkDepthTex = id[0]
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, inkDepthTex)
+        GLES30.glTexStorage2D(
+            GLES30.GL_TEXTURE_2D, 1, GLES30.GL_DEPTH_COMPONENT24, maxOf(1, inkW), maxOf(1, inkH),
+        )
+        // read by texel, never filtered: an average of two depths is neither
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST,
+        )
+        GLES30.glTexParameteri(
+            GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST,
+        )
+        GLES30.glGenFramebuffers(1, id, 0)
+        inkFbo = id[0]
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, inkFbo)
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_DEPTH_ATTACHMENT,
+            GLES30.GL_TEXTURE_2D, inkDepthTex, 0,
+        )
+        // depth only: with no colour attached there is nothing to draw into
+        GLES30.glDrawBuffers(1, intArrayOf(GLES30.GL_NONE), 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, was[0])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
     }
 
     private class LightSnapshot(
@@ -1300,6 +1430,9 @@ class SketchRenderer : GLSurfaceView.Renderer {
         GLES30.glUniform1f(uGrit, if (s.cfg.grit) 1f else 0f)
         GLES30.glUniform1f(uSelect, if (s.selected) 1f else 0f)
         GLES30.glUniform1f(uFade, fadeOf(s))
+        GLES30.glUniform1f(
+            uThick, (StrokeGeometry.halfThick(s, s.baseRadius) * 2 * LAYER_REACH).toFloat(),
+        )
         draw(s)
     }
 
@@ -1636,11 +1769,11 @@ class SketchRenderer : GLSurfaceView.Renderer {
     // ---- committed strokes ----------------------------------------------
 
     fun addStroke(s: Stroke): Unit = synchronized(strokes) {
-        strokes.add(s); release(s); shadowDirty = true
+        strokes.add(s); stale.add(s); shadowDirty = true
     }
 
     fun removeStroke(s: Stroke): Unit = synchronized(strokes) {
-        strokes.remove(s); release(s); shadowDirty = true
+        strokes.remove(s); stale.add(s); shadowDirty = true
     }
 
     /**
@@ -1656,29 +1789,34 @@ class SketchRenderer : GLSurfaceView.Renderer {
         shadowDirty = true
         val keep = java.util.IdentityHashMap<Stroke, Boolean>(list.size)
         for (s in list) keep[s] = true
-        for (s in strokes) if (!keep.containsKey(s)) release(s)
+        for (s in strokes) if (!keep.containsKey(s)) stale.add(s)
         strokes.clear()
         strokes.addAll(list)
     }
 
     fun clear(): Unit = synchronized(strokes) {
-        for (s in strokes) release(s)
+        stale.addAll(strokes)
         strokes.clear()
     }
 
     /** Drop the cached buffers so the next frame re-uploads. */
-    fun invalidate(s: Stroke): Unit = synchronized(strokes) { release(s); shadowDirty = true }
+    fun invalidate(s: Stroke): Unit = synchronized(strokes) { stale.add(s); shadowDirty = true }
 
-    private fun release(s: Stroke) {
-        uploaded.remove(s)?.let {
-            pendingDelete.add(it.vbo); pendingDelete.add(it.nbo)
-            pendingDelete.add(it.cbo); pendingDelete.add(it.ibo)
-        }
-    }
-
-    /** Called on the GL thread, where deleting a buffer is actually legal. */
+    /**
+     * Forget every mesh that went stale since the last frame, and delete it.
+     *
+     * Called on the GL thread at the top of a frame, where touching [uploaded]
+     * and deleting a buffer are both legal. A curve that moves while its mesh
+     * is being built is in [stale] again by the time that frame ends, so the
+     * half-old mesh lasts one frame and not until something else touches it.
+     */
     private fun drainDeletions() {
         val ids = synchronized(strokes) {
+            for (s in stale) uploaded.remove(s)?.let {
+                pendingDelete.add(it.vbo); pendingDelete.add(it.nbo)
+                pendingDelete.add(it.cbo); pendingDelete.add(it.ibo)
+            }
+            stale.clear()
             if (pendingDelete.isEmpty()) return
             pendingDelete.toIntArray().also { pendingDelete.clear() }
         }
@@ -1890,6 +2028,17 @@ class SketchRenderer : GLSurfaceView.Renderer {
          */
         const val DEPTH_ORDER_CAP = 512
 
+        /* the two halves of drawSeeThrough, as the shader is told them */
+        const val LAYER_BEHIND = 1f
+        const val LAYER_FRONT = 2f
+
+        /**
+         * How many of its own thicknesses back a curve can be and still be the
+         * same layer. More than one because the gap is measured straight along
+         * the view, which through a surface seen at a slant is the long way.
+         */
+        const val LAYER_REACH = 3.0
+
         /* the orange the documentation draws the starting line in, taken
            from the one definition so the line and the curve that makes it
            cannot drift apart */
@@ -1966,6 +2115,10 @@ class SketchRenderer : GLSurfaceView.Renderer {
             uniform float uGrit;
             uniform float uSelect;
             uniform float uFade;
+            uniform highp sampler2D uInk;
+            uniform float uLayer;
+            uniform float uThick;
+            uniform vec3 uClip;
             uniform float uCutout;
             uniform vec3 uBackground;
             uniform float uPattern;
@@ -1977,6 +2130,13 @@ class SketchRenderer : GLSurfaceView.Renderer {
             uniform float uFogNear;
             uniform float uFogFar;
             out vec4 fragColor;
+
+            /* a stored depth, as distance from the eye */
+            float eyeDepth(float z){
+              return uClip.z > 0.5
+                ? mix(uClip.x, uClip.y, z)
+                : uClip.x * uClip.y / (uClip.y - z * (uClip.y - uClip.x));
+            }
 
             float gHash(vec3 p){
               return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453);
@@ -2059,6 +2219,11 @@ class SketchRenderer : GLSurfaceView.Renderer {
               float lit = uAmbient + (1.0 - uAmbient) * hl * uIntensity;
               float shade = mix(1.0, lit, uShade);
               if(vCol.a < 0.004) discard;
+              if(uLayer > 0.5){
+                float front = eyeDepth(texelFetch(uInk, ivec2(gl_FragCoord.xy), 0).r);
+                bool behind = eyeDepth(gl_FragCoord.z) - front > uThick;
+                if(behind != (uLayer < 1.5)) discard;
+              }
               vec3 rgb = vCol.rgb * shade * mix(vec3(1.0), uLightCol, uShade);
 
               /* glow: an emissive core that falls off at grazing angles, so the

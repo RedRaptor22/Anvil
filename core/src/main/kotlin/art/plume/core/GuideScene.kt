@@ -172,5 +172,13 @@ class GuideScene {
         fire()
     }
 
+    /** Become [other], as [Sketch.become] does. */
+    fun become(other: GuideScene) {
+        saved.clear(); saved.addAll(other.saved)
+        active = other.active
+        recent = other.recent
+        fire()
+    }
+
     private fun fire() { for (l in listeners) l() }
 }

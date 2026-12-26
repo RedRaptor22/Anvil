@@ -62,6 +62,20 @@ class Sketch {
 
     fun clear() { list.clear(); selectionSet.clear() }
 
+    /**
+     * Become [other], which is then finished with.
+     *
+     * A document is read into a sketch of its own on a background thread, and
+     * this is the moment it becomes the one on screen.
+     */
+    fun become(other: Sketch) {
+        clear()
+        list.addAll(other.list)
+        groupList.clear(); groupList.addAll(other.groupList)
+        activeGroup = other.activeGroup
+        isolatedGroup = other.isolatedGroup
+    }
+
     fun byId(id: Int): Stroke? = list.firstOrNull { it.id == id }
 
     // ---- groups ---------------------------------------------------------

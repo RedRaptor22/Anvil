@@ -426,7 +426,6 @@ object Editing {
                 val dy = s.y - y
                 val d2 = dx * dx + dy * dy
                 if (d2 > r2) continue
-                if (mask(pts[j].p)) continue
 
                 // GUESS: 0.45 at the centre, falling to nothing at the rim
                 val w = (1 - d2 / r2) * 0.45
@@ -436,9 +435,27 @@ object Editing {
                     (pts[j - 1].p.z + pts[j + 1].p.z) * 0.5,
                 )
                 val p = pts[j].p
-                val mx = (avg.x - p.x) * w
-                val my = (avg.y - p.y) * w
-                val mz = (avg.z - p.z) * w
+                var mx = (avg.x - p.x) * w
+                var my = (avg.y - p.y) * w
+                var mz = (avg.z - p.z) * w
+                /*
+                 * SLIDE ALONG THE GUIDE; DO NOT LOOK FOR IT AGAIN.
+                 *
+                 * Averaging pulls a point towards the chord between its
+                 * neighbours, which on a curved guide is partly INTO the
+                 * guide. Finding the surface again afterwards is a search of
+                 * the mesh for every point on every application, and that was
+                 * most of the lag. The point already knows its normal, so the
+                 * part of the nudge that would leave the surface is taken out
+                 * instead. What is left of the error is second order in a
+                 * nudge a fraction of a millimetre long, and [settle] takes
+                 * even that out once, when the pen lifts.
+                 */
+                val n = if (surface != null) pts[j].nrm else null
+                if (n != null) {
+                    val off = mx * n.x + my * n.y + mz * n.z
+                    mx -= n.x * off; my -= n.y * off; mz -= n.z * off
+                }
                 /*
                  * A NUDGE TOO SMALL TO SEE IS NOT WORTH A MESH QUERY.
                  *
@@ -452,15 +469,64 @@ object Editing {
                  * or redraw either.
                  */
                 if (mx * mx + my * my + mz * mz < MOVE_EPS * MOVE_EPS) continue
+                /* asked last, because it is a ray against the guide and most
+                   points in the disc have already been turned away */
+                if (mask(p)) continue
                 p.set(p.x + mx, p.y + my, p.z + mz)
-                /* back onto the guide AS IT MOVES, and only this point: see
-                   Reproject.point for what re-snapping all of them cost */
-                surface?.let { Reproject.point(pts[j], it) }
+                // a point that never learned its normal has to be looked up
+                if (n == null) surface?.let { Reproject.point(pts[j], it) }
                 moved = true
             }
             if (moved) touched.add(st)
         }
         return touched
+    }
+
+    /**
+     * Put every point that moved since [before] exactly back on its guide.
+     *
+     * The other half of [smoothStep]: the drag slides points along the surface
+     * by their normals, and this is the one real search, done once for the
+     * drag instead of once per application. Points that did not move are left
+     * alone to the bit.
+     */
+    fun settle(
+        strokes: List<Stroke>, before: List<List<Vec3>>, surfaceOf: (Stroke) -> SurfaceMesh?,
+    ) {
+        for (i in strokes.indices) {
+            val row = before.getOrNull(i) ?: break
+            val pts = strokes[i].pts
+            var surface: SurfaceMesh? = null
+            for (j in 0 until minOf(pts.size, row.size)) {
+                if (pts[j].p == row[j]) continue
+                if (surface == null) surface = surfaceOf(strokes[i]) ?: break
+                Reproject.point(pts[j], surface)
+            }
+        }
+    }
+
+    /** Which of [strokes] have a point that is not where [before] had it. */
+    fun changedSince(strokes: List<Stroke>, before: List<List<Vec3>>): List<Int> =
+        strokes.indices.filter { i ->
+            val row = before.getOrNull(i) ?: return@filter false
+            val pts = strokes[i].pts
+            (0 until minOf(pts.size, row.size)).any { pts[it].p != row[it] }
+        }
+
+    /**
+     * [mask], answered once per point for as long as this is held.
+     *
+     * Whether the guide hides a point is a ray against the whole surface, and
+     * a drag asks it of the same points hundreds of times while the camera
+     * stands still. Keyed by the point's own position OBJECT, not its value: a
+     * point being smoothed moves, and it is still the same point. Only for one
+     * drag of a tool that moves points in place — one that makes new points,
+     * like the eraser, would never ask twice.
+     */
+    fun oncePerPoint(mask: (Vec3) -> Boolean): (Vec3) -> Boolean {
+        if (mask === NO_MASK) return mask
+        val known = java.util.IdentityHashMap<Vec3, Boolean>()
+        return { p -> known.getOrPut(p) { mask(p) } }
     }
 
     /** A snapshot of positions, for the undo of a tool that nudges points. */

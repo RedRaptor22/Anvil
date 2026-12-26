@@ -46,7 +46,8 @@ class SmoothTest {
                 val u = j.toDouble() / (points - 1)
                 val p = Vec3(-0.30 + u * 0.60, (if (j % 2 == 0) 0.004 else -0.004), 0.0)
                 mesh.nearestPoint(p, p)
-                st.pts.add(StrokePoint(p.copy(), pressure = 1.0))
+                val n = GuidePainting.project(guide, Ray(cam.eye.copy(), (p - cam.eye).normalize()))!!.normal
+                st.pts.add(StrokePoint(p.copy(), pressure = 1.0, nrm = n))
             }
             Nib.freezeFrames(st)
             sketch.add(st)
@@ -90,11 +91,17 @@ class SmoothTest {
     fun `what it smooths stays on the guide`() {
         val sc = Scene()
         val st = sc.addWobblyStroke()
+        val before = Editing.snapshot(listOf(st))
         val at = sc.screen(st.pts[st.pts.size / 2].p)
         repeat(20) {
             Editing.smoothStep(sc.sketch, sc.cam, at.x, at.y, 160.0, Editing.NO_MASK, sc.reproject())
         }
         val probe = Vec3()
+        /* while the pen is down it may stray by less than anyone can see */
+        for (pt in st.pts) {
+            assertTrue(sc.mesh.nearestPoint(pt.p, probe).distanceTo(pt.p) < 0.5 * MM)
+        }
+        Editing.settle(listOf(st), before, sc.reproject())
         for (pt in st.pts) {
             sc.mesh.nearestPoint(pt.p, probe)
             assertTrue(
@@ -137,6 +144,34 @@ class SmoothTest {
             "$movedOutside points outside the brush were moved — that is the whole-curve " +
                 "reprojection, which is both the cost and the wrong behaviour",
         )
+    }
+
+    /**
+     * The other cost, and the one the first fix missed because it was measured
+     * with the guide's protection switched off: whether the guide hides a
+     * point is a ray against the whole mesh, asked per point per sample.
+     */
+    @Test
+    fun `a drag asks what the guide hides once per point`() {
+        val sc = Scene()
+        val st = sc.addWobblyStroke()
+        val at = sc.screen(st.pts[st.pts.size / 2].p)
+        var asked = 0
+        val mask = Editing.oncePerPoint { asked++; false }
+        repeat(30) {
+            Editing.smoothStep(sc.sketch, sc.cam, at.x, at.y, 400.0, mask, sc.reproject())
+        }
+        assertTrue(asked in 1..st.pts.size, "asked $asked times about ${st.pts.size} points")
+    }
+
+    @Test
+    fun `only curves that changed are counted as changed`() {
+        val sc = Scene()
+        val a = sc.addWobblyStroke()
+        val b = sc.addWobblyStroke()
+        val before = Editing.snapshot(listOf(a, b))
+        b.pts[5].p.x += 0.001
+        assertEquals(listOf(1), Editing.changedSince(listOf(a, b), before))
     }
 
     /**

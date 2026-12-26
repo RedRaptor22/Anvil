@@ -231,6 +231,25 @@ cannot be re-derived from the same line.
   worst bugs came from implementing a stricter rule than the documentation
   actually stated.
 
+### Running the app in a session container
+
+Google's servers are reachable now, so the APK can be built and RUN without a
+device. There is no KVM, so the emulator is slow (about six minutes to boot,
+fifty times slower than a phone): compare one build with another on it, and
+never quote its times as the app's.
+
+- `sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+  "emulator" "system-images;android-30;default;x86_64"`, and
+  `sdk.dir=` in `local.properties`.
+- `ANDROID_I_WANT_MY_TCG=yes emulator -avd ... -accel off -no-window
+  -gpu swiftshader_indirect`.
+- **Not an `aosp_atd` image.** Those do not draw the view layer, so every
+  screenshot is the GL surface with no interface on it.
+- `DriveTest` uses the app with real touch events. `adb shell input` cannot: it
+  takes seconds per event here, and every stroke becomes hold-to-shape.
+- **Test with a library in place.** The black screen at launch needed saved
+  work to happen, and every attempt to reproduce it began with a clean install.
+
 ### Environment notes
 - **YouTube is usable for research.** `yt-dlp` downloads and `ffmpeg` (install
   via `pip install imageio-ffmpeg`, then copy the binary onto `PATH`) extracts

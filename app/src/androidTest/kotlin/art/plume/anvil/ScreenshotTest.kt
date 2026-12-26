@@ -306,9 +306,8 @@ class ScreenshotTest {
      *
      * The DEPTH BITS assertion is the one with teeth, and it is the one the
      * planting exercise was owed. [DepthFirstConfigChooser] only asks;
-     * [SketchRenderer.depthBits] is what the context came back with, and with
-     * the chooser removed it is sixteen. That is checked first, because a
-     * sixteen-bit buffer is the fault that made all the others visible.
+     * [SketchRenderer.depthBits] is what the context came back with. Sixteen
+     * is the most a default chooser asks for; a driver may still give more.
      *
      * The two offset changes remain reasoned rather than measured: from the
      * GL specification's definition of the offset unit, and from the code.

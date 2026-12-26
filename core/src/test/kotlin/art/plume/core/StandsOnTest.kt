@@ -173,4 +173,51 @@ class StandsOnTest {
             )
         }
     }
+
+    private fun doughnut(): Guide {
+        val ring = (0 until 40).map {
+            val a = it / 39.0 * 2 * Math.PI
+            Vec3(Math.cos(a) * 0.18, Math.sin(a) * 0.18, 0.0)
+        }
+        val g = Guides.createFromStroke(ring, Vec3(0.0, 0.0, -1.0), Vec3(1.0, 0.0, 0.0), 4.0)!!
+        val rim = g.anchorRow!!.first()
+        GuideEditing.bend(g, (0 until 64).map {
+            val th = it / 63.0 * 2 * Math.PI
+            Vec3(rim.x + Math.sin(th) * 0.9, rim.y, rim.z + (Math.cos(th) - 1.0) * 0.9)
+        })
+        return g
+    }
+
+    /**
+     * A row of fill goes all the way round. Choosing its side point by point
+     * wrung 22 of the 27 rows through the surface, once each way.
+     */
+    @Test
+    fun `a filled doughnut is painted on one side all the way round`() {
+        val g = doughnut()
+        for (eye in listOf(Vec3(3.0, 2.0, 3.0), Vec3(0.0, 5.0, 0.1), Vec3(-4.0, -1.0, 0.5))) {
+            val r = Fill.fillGuide(g, Stroke(baseRadius = 7.0 * MM), eye) as Fill.Result.Filled
+            for (s in r.strokes) for (i in 1 until s.pts.size) {
+                assertTrue(
+                    (s.pts[i].nrm!! dot s.pts[i - 1].nrm!!) > 0.0,
+                    "a row changed sides at point $i, seen from $eye",
+                )
+            }
+            /* and it is the side you can see: straight from the eye, the
+               first paint met faces back at you */
+            val p = r.strokes.flatMap { it.pts }.minBy { it.p.distanceTo(eye) }
+            assertTrue((p.nrm!! dot (eye - p.p)) > 0.0, "painted on the far side from $eye")
+        }
+    }
+
+    @Test
+    fun `a pen running off the edge does not change sides`() {
+        val was = Vec3(0.0, 0.0, 1.0)
+        fun clamped(n: Vec3, hit: Boolean) = SurfaceSample(Vec3(), n, null, onSurface = hit)
+        val n = Vec3(0.1, 0.0, -0.99)
+        assertTrue((GuidePainting.sameSideAs(clamped(n, false), was) dot was) > 0.0)
+        // a ray that hit is never in doubt, and the first sample has no history
+        assertTrue((GuidePainting.sameSideAs(clamped(n, true), was) dot was) < 0.0)
+        assertTrue(GuidePainting.sameSideAs(clamped(n, false), null) == n)
+    }
 }

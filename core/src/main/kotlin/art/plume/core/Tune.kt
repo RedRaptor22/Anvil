@@ -131,13 +131,13 @@ object Tune {
     val GUIDE_LINE = Rgba(1.0, 0.53, 0.13)
 
     /**
-     * GUESS: how thick a construction line is drawn, in millimetres.
+     * GUESS: how thick a construction line is drawn, in dp ON SCREEN.
      *
-     * Visible at arm's length and well under the 14 mm the brush starts at:
-     * this is a line that says where a surface will be, and a line that hides
-     * the surface it is describing is no use.
+     * It was six millimetres of world, which is three pixels at the distance a
+     * new note opens at and none at all from further back. It marks a place on
+     * the picture and is not part of it, so it keeps its size on the glass.
      */
-    const val GUIDE_LINE_MM = 6.0
+    const val GUIDE_LINE_DP = 4.0
 
     /**
      * GUESS: how near its own start a swept path has to end to be a loop.

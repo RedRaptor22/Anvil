@@ -4635,13 +4635,14 @@ class Chrome(private val act: Activity, val t: Tokens) {
             homeSidebar.addView(row)
         }
         homeSidebar.addView(
+            /* the room between the views and the two at the bottom. The rule
+               used to carry this weight itself, and a rule given all the spare
+               height is a grey slab down the middle of the sidebar */
             View(act).apply {
-                setBackgroundColor(t.line)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, t.dp(1f), 1f,
-                ).apply { topMargin = t.dp(10f); bottomMargin = t.dp(10f) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             },
         )
+        homeSidebar.addView(separator(act, t))
         homeSidebar.addView(
             TextButton(act, t, small = true).apply {
                 text = act.getString(R.string.home_settings)
@@ -5086,7 +5087,9 @@ class Chrome(private val act: Activity, val t: Tokens) {
         )
         tile.addView(
             TextView(act).apply {
-                text = item.subtitle + if (current) "  ·  " + act.getString(R.string.gallery_open_now) else ""
+                text = listOf(
+                    item.subtitle, if (current) act.getString(R.string.gallery_open_now) else "",
+                ).filter { it.isNotEmpty() }.joinToString("  ·  ")
                 setTextColor(t.dim)
                 textSize = 10.5f
                 isSingleLine = true

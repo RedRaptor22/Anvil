@@ -57,10 +57,9 @@ object Fill {
      * [eye] is where the fill is being watched from, and it decides which face
      * of the guide the paint stands on — the same question a hand-drawn sample
      * answers from its own pen ray. A fill covers the whole surface, including
-     * parts of it turned away from you, so it is answered per row rather than
-     * once: each run of paint stands on the side of the guide that was facing
-     * the eye underneath it. Null leaves the surface's own winding to decide,
-     * which is what a fill with no camera to consult can honestly do.
+     * parts of it turned away from you, so it is answered ONCE, for the whole
+     * guide — see [GuidePainting.sideTowards]. Null leaves the surface's own
+     * winding to decide.
      */
     fun fillGuide(guide: Guide, proto: Stroke, eye: Vec3? = null): Result {
         val span = GuidePainting.surfaceSpan(guide)
@@ -104,6 +103,8 @@ object Fill {
         val steps = if (nodes >= 2) clamp(nodes, 2, 240)
         else clamp(ceil(lengthL / (2 * MM)).toInt(), 2, 240)
 
+        val side = if (eye == null) 1.0 else GuidePainting.sideTowards(guide, eye)
+
         val made = ArrayList<Stroke>()
         for (r in 0 until rows) {
             val lateral = (r + 0.5) * step
@@ -127,11 +128,9 @@ object Fill {
                     run = nib.withPoints(emptyList())
                     run.guideId = guide.id
                 }
-                val n = hit.normal.copy()
-                if (eye != null && ((n dot (eye - hit.point)) < 0.0)) {
-                    n.set(-n.x, -n.y, -n.z)
-                }
-                run.pts.add(StrokePoint(hit.point.copy(), pressure = 1.0, nrm = n))
+                run.pts.add(
+                    StrokePoint(hit.point.copy(), pressure = 1.0, nrm = hit.normal * side),
+                )
             }
             closeRun(run, made)
         }

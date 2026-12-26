@@ -101,7 +101,10 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
-          target: aosp_atd
+          # NOT aosp_atd. That image is stripped for speed and does not draw the
+          # view layer at all, so every picture it took was the GL surface with
+          # no interface on it, which cost days as a "black screen" to explain
+          target: default
           arch: x86_64
           profile: pixel_c
           # swiftshader gives GL ES 3, which the manifest requires

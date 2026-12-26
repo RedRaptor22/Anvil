@@ -68,6 +68,7 @@
     <string name="work_new">New sketch</string>
     <string name="work_opened">Opened</string>
     <string name="work_deleted">Deleted</string>
+    <string name="work_unreadable">That note could not be read. It has been kept as %1$s</string>
     <string name="work_is_open">That one is open — switch away from it first</string>
     <string name="did_undo">Undo · %1$s</string>
     <string name="did_redo">Redo · %1$s</string>

@@ -199,9 +199,12 @@ class FlowTest {
                 "$t did not draw in the guide orange",
                 art.plume.core.Tune.GUIDE_LINE, live.color,
             )
+            /* a width on the glass, so it is there to be seen at any zoom */
+            val cam = f<art.plume.core.Camera>(act, "camera")
+            val px = live.baseRadius * 2 / cam.pxToWorldAt(live.pts.first().p)
             assertEquals(
-                "$t drew at the brush's size", art.plume.core.Tune.GUIDE_LINE_MM * 0.001 * 0.5,
-                live.baseRadius, 1e-12,
+                "$t did not draw a line of a visible size",
+                art.plume.core.Tune.GUIDE_LINE_DP * act.resources.displayMetrics.density, px, 0.5,
             )
             assertEquals("a construction line must not taper", "none", live.pressureTarget)
             call0(act, "endTransientEditing")
@@ -309,6 +312,30 @@ class FlowTest {
         val after = sketch.strokes[0].pts
         val moved = before.indices.count { after[it].p.distanceTo(before[it]) > 0.0 }
         assertTrue("the smooth tool moved nothing at all", moved > 0)
+    }
+
+    /** Smooth works on a pen held still, so what it did has to be undoable. */
+    @Test
+    fun `smoothing with the pen held still can be undone`() {
+        val act = launch()
+        val chrome = f<Chrome>(act, "chrome")
+        chrome.onOpenWork(null)
+        chrome.onTool(Tool.DRAW)
+        penDown(act, 500f, 440f)
+        for (i in 1..24) penMove(act, 500f + i * 16f, 440f + i * 2f)
+        call0(act, "endStroke")
+        penDown(act, 500f, 500f)
+        for (i in 1..30) penMove(act, 500f + i * 12f, 500f + (if (i % 2 == 0) 26f else -26f))
+        call0(act, "endStroke")
+        val pts = f<art.plume.core.Sketch>(act, "sketch").strokes.single().pts
+        val before = pts.map { it.p.copy() }
+
+        chrome.onTool(Tool.SMOOTH)
+        act.onDrawBegin(680f, 500f, 0.5f, 0f, 0f)
+        act.onDrawEnd()
+        assertTrue("the dab smoothed nothing", pts.indices.any { pts[it].p != before[it] })
+        f<art.plume.core.History>(act, "history").undo()
+        assertEquals("undo did not take the dab back", before, pts.map { it.p.copy() })
     }
 
     private fun penDown(act: MainActivity, x: Float, y: Float) {

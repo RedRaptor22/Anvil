@@ -601,6 +601,55 @@ object GuidePainting {
         return n
     }
 
+    /**
+     * WHICH SIDE OF THE WHOLE GUIDE FACES [eye]: +1 for the side its normals
+     * point to, -1 for the other.
+     *
+     * Asked of the guide and not of each point on it. A row of fill goes all
+     * the way round a doughnut, and a doughnut turns away from you halfway:
+     * deciding point by point stood the paint on the outside where you could
+     * see it and on the INSIDE round the back, with the ribbon wrung through
+     * the surface at the two places it changed its mind.
+     *
+     * Only points the eye can actually see get a vote. Taken over every point,
+     * a closed surface is a tie by definition — as much of it faces away as
+     * faces you — while the part of it you can see is all one side.
+     */
+    fun sideTowards(guide: Guide, eye: Vec3): Double {
+        val span = surfaceSpan(guide) ?: return 1.0
+        var vote = 0
+        for (i in 0 until SIDE_PROBES) for (j in 0 until SIDE_PROBES) {
+            val at = sampleSurface(
+                guide, span.lu * (i + 0.5) / SIDE_PROBES, span.lv * (j + 0.5) / SIDE_PROBES,
+            ) ?: continue
+            val back = eye - at.point
+            val far = back.length()
+            if (far < Vec3.EPS) continue
+            val hit = guide.surface?.mesh?.raycast(Ray(eye.copy(), back * (-1.0 / far)), far)
+            // something of the guide's own stands in front of this point
+            if (hit != null && hit.t < far - far * 1e-3) continue
+            if ((at.normal dot back) >= 0.0) vote++ else vote--
+        }
+        return if (vote < 0) -1.0 else 1.0
+    }
+
+    private const val SIDE_PROBES = 12
+
+    /**
+     * Keep a curve on the side of the guide it is already on.
+     *
+     * A sample that MISSED the guide is clamped to its nearest point, and for
+     * a pen running past the edge of something round that is the silhouette —
+     * where the surface is edge-on, so which way it "faces" is a coin toss,
+     * tossed again for every sample. A ray that hits is never in doubt; one
+     * that was clamped takes the side of the sample before it.
+     */
+    fun sameSideAs(sample: SurfaceSample, previous: Vec3?): Vec3 {
+        val n = sample.normal.copy()
+        if (sample.onSurface || previous == null || (n dot previous) >= 0.0) return n
+        return n.set(-n.x, -n.y, -n.z)
+    }
+
     private fun faceNormal(s: GuideSurface, tri: Int): Vec3 {
         val a = Vec3(); val b = Vec3(); val c = Vec3()
         s.mesh.triangle(tri, a, b, c)

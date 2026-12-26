@@ -273,6 +273,14 @@ class Camera {
     val near: Double get() = if (ortho) -far else clamp(radius * 0.02, 0.01, 1.0)
     val far: Double get() = max(radius * 40.0, 100.0)
 
+    /** Stand where [other] stands, on this camera's own viewport. */
+    fun standAs(other: Camera) {
+        theta = other.theta; phi = other.phi; radius = other.radius; roll = other.roll
+        pivot.set(other.pivot)
+        focal = other.focal; ortho = other.ortho; pinned = other.pinned
+        apply()
+    }
+
     /** Right, up and backward, the three columns of the camera's world matrix. */
     fun basis(right: Vec3, up: Vec3, backward: Vec3) {
         right.set(view.m[0], view.m[4], view.m[8])
