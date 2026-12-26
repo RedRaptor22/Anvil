@@ -45,6 +45,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # its default also asks for `tools`, which Google no longer ships
+          packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
       # THE CHECK THAT ACTUALLY STARTS THE APP.
       #
@@ -89,6 +92,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # its default also asks for `tools`, which Google no longer ships
+          packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
       # the runner ships KVM but not permission to use it
       - name: Enable KVM
