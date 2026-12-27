@@ -58,10 +58,17 @@ jobs:
       # for real and its view tree can be asked whether the app came up on
       # Home with the canvas put away. No emulator, no device, no KVM.
       - run: ./gradlew :app:testDebugUnitTest --no-daemon
-      - run: ./gradlew :app:assembleDebug --no-daemon
+      # THE KEY REACHES THIS ONE STEP AND NO OTHER, and never the repository,
+      # which is public. A pull request from a fork is not given it at all.
+      - name: Build and sign the APK
+        id: apk
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANVIL_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANVIL_KEYSTORE_PASSWORD }}
+        run: bash tools/build-signed.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: anvil-debug-apk
+          name: ${{ steps.apk.outputs.name }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 

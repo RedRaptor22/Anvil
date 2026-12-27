@@ -231,6 +231,20 @@ cannot be re-derived from the same line.
   worst bugs came from implementing a stricter rule than the documentation
   actually stated.
 
+### Signing
+
+Every APK from CI has to be signed with the same key, or Android will not
+install it over the last one and the only way forward deletes the drawings.
+
+- The key is held by the owner and in two repository secrets,
+  `ANVIL_KEYSTORE_BASE64` and `ANVIL_KEYSTORE_PASSWORD`. The repository is
+  public: never commit it, print it, or upload it as an artifact.
+- `tools/build-signed.sh` builds with it and fails if the certificate is not the
+  expected one. With no secrets it builds on a throwaway key and names the
+  artifact `anvil-debug-apk-throwaway-key`.
+- It cannot be regenerated. A new key is a new app to every phone that has
+  Anvil on it.
+
 ### Running the app in a session container
 
 Google's servers are reachable now, so the APK can be built and RUN without a

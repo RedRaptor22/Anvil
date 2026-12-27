@@ -2,6 +2,12 @@
 .kotlin/
 build/
 local.properties
+
+# signing keys: this repository is public
+*.p12
+*.jks
+*.keystore
+ANVIL_KEYSTORE*
 *.iml
 .idea/
 .DS_Store

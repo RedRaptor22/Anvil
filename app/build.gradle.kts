@@ -23,7 +23,34 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    /*
+     * ONE KEY, SO THAT AN UPDATE IS AN UPDATE.
+     *
+     * Android installs a new build over an old one only if the same key signed
+     * both. With no key named here Gradle signs with one it makes up on the
+     * spot, and every CI runner is a new machine, so every build came from a
+     * stranger: the only way to install it was to uninstall the last one, and
+     * uninstalling deletes the drawings.
+     *
+     * The key is NOT in this repository, which is public. CI is given it as two
+     * repository secrets; see "Signing" in docs/HANDOFF.md. Without it a build
+     * still works, signed with a throwaway key like before.
+     */
+    val keyFile = System.getenv("ANVIL_KEYSTORE").orEmpty()
+    if (keyFile.isNotEmpty()) signingConfigs {
+        create("anvil") {
+            storeFile = file(keyFile)
+            storeType = "pkcs12"
+            storePassword = System.getenv("ANVIL_KEYSTORE_PASSWORD")
+            keyAlias = "anvil"
+            keyPassword = System.getenv("ANVIL_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfigs.findByName("anvil")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
