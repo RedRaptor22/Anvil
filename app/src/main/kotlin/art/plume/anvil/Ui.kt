@@ -271,6 +271,7 @@ class IcoButton(
             else -> t.ink
         }
         imageTintList = android.content.res.ColorStateList.valueOf(fg)
+        isSelected = on
         val fill = when {
             solid -> t.active
             on -> t.panel3
@@ -282,6 +283,8 @@ class IcoButton(
         }
         invalidate()
     }
+
+    override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
 
     override fun setEnabled(enabled: Boolean) {
         super.setEnabled(enabled)
@@ -323,6 +326,12 @@ class TextButton(
     var on = false
         set(v) { if (field != v) { field = v; sync() } }
 
+    /** The button that does the thing you cannot take back. */
+    var danger = false
+        set(v) { if (field != v) { field = v; sync() } }
+
+    override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
+
     init {
         gravity = Gravity.CENTER
         isClickable = true
@@ -336,9 +345,9 @@ class TextButton(
     }
 
     private fun sync() {
-        setTextColor(if (on) t.onActive else t.ink)
+        setTextColor(if (danger) Color.WHITE else if (on) t.onActive else t.ink)
         background = GradientDrawable().apply {
-            setColor(if (on) t.active else if (filled) t.panel2 else Color.TRANSPARENT)
+            setColor(if (danger) t.red else if (on) t.active else if (filled) t.panel2 else Color.TRANSPARENT)
             cornerRadius = t.rBtn
         }
     }
@@ -437,6 +446,11 @@ object Tip {
     const val HOLD_MS = 500L
 
     fun attach(view: View, card: TipCard, text: String) {
+        /* what is said about a button on a long press is also what it is
+           called: an icon with no words is silence to a screen reader */
+        if (view.contentDescription == null && (view as? TextView)?.text.isNullOrEmpty()) {
+            view.contentDescription = text
+        }
         view.setOnLongClickListener { card.showFor(view, text); true }
         /*
          * A stylus hovering over a control is asking what it is. The pen is
@@ -592,18 +606,26 @@ class ToastCard(ctx: Context, private val t: Tokens) : FrameLayout(ctx) {
         }
         setPadding(t.dp(18f), t.dp(10f), t.dp(18f), t.dp(10f))
         addView(label)
+        label.maxWidth = t.dp(320f)
         alpha = 0f
         visibility = GONE
+        // read out when it appears, the way a system toast is
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
+    private val hideLater = Runnable { hide() }
+
     fun show(msg: String) {
+        /* the one before may still be counting down, and it was this card it
+           meant to take away */
+        removeCallbacks(hideLater)
         label.text = msg
         visibility = VISIBLE
         animate().cancel()
         translationY = t.dpf(8f)
-        animate().alpha(1f).translationY(0f).setDuration(180).withEndAction {
-            postDelayed({ hide() }, 1600)
-        }.start()
+        animate().alpha(1f).translationY(0f).setDuration(180).withEndAction(null).start()
+        // long enough to read: a sentence needs longer than "Saved"
+        postDelayed(hideLater, 1600L + msg.length * 35L)
     }
 
     private fun hide() {

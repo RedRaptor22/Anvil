@@ -23,8 +23,11 @@
     <color name="panel2">#f2f2f6</color>
     <color name="panel3">#e7e7ee</color>
     <color name="ink">#1b1c21</color>
-    <color name="dim">#8a8b96</color>
-    <color name="dim2">#a9aab4</color>
+    <!-- Both a step darker than the web build's: #8a8b96 and #a9aab4 on white
+         are 3.4:1 and 2.3:1, and small grey words need 4.5 to be readable by
+         everyone. dim2 is for captions and marks, never the only way to know. -->
+    <color name="dim">#676873</color>
+    <color name="dim2">#7b7c87</color>
     <color name="line">#14121222</color>          <!-- rgba(18,18,34,.08) -->
     <color name="active">#1b1c21</color>
     <color name="onActive">#ffffff</color>

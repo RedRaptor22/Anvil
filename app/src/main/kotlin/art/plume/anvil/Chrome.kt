@@ -86,7 +86,7 @@ enum class Action {
     DUPLICATE, DUPLICATE_MIRROR, LIQUIFY, DELETE, SELECTION_TO_GUIDE,
     FIND_GROUP, RECALL_GUIDE, STAMP,
     PRESSURE,
-    NEW, SAVE, OPEN, CLEAR,
+    NEW, SAVE, OPEN, CLEAR, ABOUT,
 }
 
 /**
@@ -416,6 +416,8 @@ class Chrome(private val act: Activity, val t: Tokens) {
     private val askCard = LinearLayout(act)
     private lateinit var askTitle: TextView
     private lateinit var askField: EditText
+    private lateinit var askBody: TextView
+    private lateinit var askYes: TextButton
     private var askDone: ((String) -> Unit)? = null
     private val homePicked = LinkedHashSet<String>()
     private var homeItems: List<HomeItem> = emptyList()
@@ -596,6 +598,10 @@ class Chrome(private val act: Activity, val t: Tokens) {
     private var renaming: Int? = null
     private lateinit var inputGrid: OptionGrid
     private lateinit var viewGrid: OptionGrid
+    private lateinit var faceGrid: OptionGrid
+
+    /** What Settings only shows over a drawing, because it acts on one. */
+    private val canvasSettings = ArrayList<View>()
     private lateinit var stableBar: HSlider
     private lateinit var radialBar: HSlider
     private lateinit var focalBar: HSlider
@@ -710,6 +716,15 @@ class Chrome(private val act: Activity, val t: Tokens) {
     // ======================================================================
 
     /** An `.ico` button that reports one Action. */
+    /**
+     * What a screen reader calls it. The tip says it to a finger held down or
+     * a pen hovering; a button with neither was only "button, button, button".
+     */
+    private fun IcoButton.named(res: Int): IcoButton {
+        contentDescription = act.getString(res)
+        return this
+    }
+
     private fun ico(name: String, act1: Action, small: Boolean = false): IcoButton =
         IcoButton(act, t, if (small) IcoButton.SIZE_SMALL else IcoButton.SIZE_NORMAL)
             .icon(name)
@@ -1053,7 +1068,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             ).apply { bottomMargin = t.dp(4f) },
         )
 
-        val typeBtn = IcoButton(act, t).icon("brush")
+        val typeBtn = IcoButton(act, t).icon("brush").named(R.string.brush)
         typeBtn.setOnClickListener { togglePopover(brushGrid) }
         /* swipe it to walk the eight without opening anything */
         StepSwipe(typeBtn, t.dpf(SWIPE_STEP_DP)) { dir -> stepBrush(dir) }
@@ -1090,7 +1105,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         brushRail.addView(colorDot)
         brushRail.addView(separator(act, t))
 
-        val sizeBtn = IcoButton(act, t).icon("size")
+        val sizeBtn = IcoButton(act, t).icon("size").named(R.string.brush_size)
         sizeBtn.setOnClickListener { togglePopover(slidePop) }
         brushRail.addView(sizeBtn)
         /*
@@ -1108,7 +1123,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         }
         brushRail.addView(sizeVal, railValueParams())
 
-        val opacityBtn = IcoButton(act, t).icon("opacity")
+        val opacityBtn = IcoButton(act, t).icon("opacity").named(R.string.opacity)
         opacityBtn.setOnClickListener { togglePopover(slidePop) }
         brushRail.addView(opacityBtn)
         opacityVal = DragValue(
@@ -1122,12 +1137,12 @@ class Chrome(private val act: Activity, val t: Tokens) {
         brushRail.addView(opacityVal, railValueParams())
 
         brushRail.addView(separator(act, t))
-        val press = IcoButton(act, t, IcoButton.SIZE_SMALL).icon("brush").apply {
+        val press = IcoButton(act, t, IcoButton.SIZE_SMALL).icon("brush").named(R.string.tip_pressure).apply {
             setOnClickListener { onPressure() }
         }
         icons["pressure"] = press
         brushRail.addView(press)
-        val inject = IcoButton(act, t, IcoButton.SIZE_SMALL).icon("inject")
+        val inject = IcoButton(act, t, IcoButton.SIZE_SMALL).icon("inject").named(R.string.tip_inject)
         inject.setOnClickListener { select(Tool.INJECT) }
         brushRail.addView(inject)
         toolButtons[Tool.INJECT] = inject
@@ -1364,7 +1379,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         selBar.addView(ico("dup", Action.DUPLICATE))
         selBar.addView(ico("dupmir", Action.DUPLICATE_MIRROR))
         selBar.addView(
-            IcoButton(act, t).icon("liquify").also {
+            IcoButton(act, t).icon("liquify").named(R.string.tip_liquify).also {
                 it.setOnClickListener { _ -> select(Tool.LIQUIFY) }
                 toolButtons[Tool.LIQUIFY] = it
             },
@@ -1840,7 +1855,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         }
 
         erasePanel.addView(divider(act, t))
-        eraseSizeIcon = IcoButton(act, t).icon("size").apply {
+        eraseSizeIcon = IcoButton(act, t).icon("size").named(R.string.erase_size).apply {
             /* the readout beside it is the control; this opens the same
                keypad the brush size uses, for when you want a number */
             setOnClickListener {
@@ -1990,7 +2005,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             },
         )
         liquifyPanel.addView(
-            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").apply {
+            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").named(R.string.close).apply {
                 setOnClickListener { onLiquifyClose() }
             },
         )
@@ -2684,7 +2699,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             )
             extra?.let { addView(it) }
             addView(
-                IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").apply {
+                IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").named(R.string.close).apply {
                     setOnClickListener { onClose() }
                 },
             )
@@ -2995,7 +3010,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             setOnEditorActionListener { v, _, _ -> onHex(v.text.toString()); true }
         }
         hexRow.addView(hexField)
-        eyedropButton = IcoButton(act, t, IcoButton.SIZE_SMALL).icon("pick").apply {
+        eyedropButton = IcoButton(act, t, IcoButton.SIZE_SMALL).icon("pick").named(R.string.eyedrop_hint).apply {
             setOnClickListener { onEyedrop() }
         }
         hexRow.addView(eyedropButton)
@@ -3257,7 +3272,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             )
             if (action != null) {
                 row.addView(
-                    IcoButton(act, t, IcoButton.SIZE_TINY).icon("trash").apply {
+                    IcoButton(act, t, IcoButton.SIZE_TINY).icon("trash").named(R.string.delete).apply {
                         danger = true
                         setOnClickListener { action() }
                     },
@@ -3462,7 +3477,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
          */
         scrim.elevation = t.dpf(17f)
         scrim.visibility = View.GONE
-        scrim.setOnClickListener { setMenu(false) }
+        scrim.setOnClickListener { closePopovers(); setMenu(false) }
 
         sysMenu.orientation = LinearLayout.VERTICAL
         val p = t.px(R.dimen.padModal)
@@ -3497,26 +3512,21 @@ class Chrome(private val act: Activity, val t: Tokens) {
          */
         radialBar = HSlider(act, t, 1.0, 16.0) { v -> onRadial(v.toInt()); refresh() }
         radialValue = pairValue()
-        body.addView(pairRow(R.string.radial, radialBar, radialValue))
+        /* everything handed to this belongs to the drawing, and is put away
+           when Settings is opened from Home: see [setMenu] */
+        fun onCanvasOnly(v: View): View { canvasSettings.add(v); return v }
+        body.addView(onCanvasOnly(pairRow(R.string.radial, radialBar, radialValue)))
 
-        body.addView(sep())
-        body.addView(h4(R.string.view))
+        body.addView(onCanvasOnly(sep()))
+        body.addView(onCanvasOnly(h4(R.string.view)))
         focalBar = HSlider(act, t, Tune.FOCAL_MIN, Tune.FOCAL_MAX) { v -> onFocal(v); refresh() }
         focalValue = pairValue()
-        body.addView(pairRow(R.string.lens, focalBar, focalValue))
+        body.addView(onCanvasOnly(pairRow(R.string.lens, focalBar, focalValue)))
 
-        viewGrid = OptionGrid(act, t, 4)
+        viewGrid = OptionGrid(act, t, 3)
             .option("proj", act.getString(R.string.opt_ortho)) { onInput(InputToggle.ORTHO) }
             .option("theme", act.getString(R.string.opt_theme)) { onInput(InputToggle.THEME) }
             .option("hideui", act.getString(R.string.opt_hideui)) { onInput(InputToggle.HIDE_UI) }
-            .option("walk", act.getString(R.string.opt_guide)) { onAction(Action.HELP) }
-            .option("diag", act.getString(R.string.opt_diag)) { onInput(InputToggle.DIAG) }
-            .option("hovernib", act.getString(R.string.opt_hovernib)) {
-                onInput(InputToggle.HOVER_NIB)
-            }
-            .option("actionpill", act.getString(R.string.opt_actionpill)) {
-                onInput(InputToggle.ACTION_PILL)
-            }
             /* FACT: "Orbit Point Options — Toggle the Orbit Point on or off.
                Enable the Pin orbit point option to pin the orbit point. Use
                the Show orbit point option to toggle the visibility of the
@@ -3528,7 +3538,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             .option("orbitpin", act.getString(R.string.opt_orbit_pin)) {
                 onInput(InputToggle.ORBIT_PIN)
             }
-        body.addView(viewGrid, matchWrap(t.dp(4f)))
+        body.addView(onCanvasOnly(viewGrid), matchWrap(t.dp(4f)))
 
         val views = OptionGrid(act, t, 6)
         for ((i, name) in listOf(
@@ -3537,14 +3547,30 @@ class Chrome(private val act: Activity, val t: Tokens) {
         ).withIndex()) {
             views.option("v$i", act.getString(name)) { onView(i) }
         }
-        body.addView(views, matchWrap(t.dp(4f)))
+        body.addView(onCanvasOnly(views), matchWrap(t.dp(4f)))
 
         body.addView(sep())
-        body.addView(h4(R.string.file))
+        body.addView(h4(R.string.interface_))
+        faceGrid = OptionGrid(act, t, 3)
+            .option("hovernib", act.getString(R.string.opt_hovernib)) {
+                onInput(InputToggle.HOVER_NIB)
+            }
+            .option("actionpill", act.getString(R.string.opt_actionpill)) {
+                onInput(InputToggle.ACTION_PILL)
+            }
+            .option("diag", act.getString(R.string.opt_diag)) { onInput(InputToggle.DIAG) }
+            .option("walk", act.getString(R.string.opt_guide)) {
+                setMenu(false); onAction(Action.HELP)
+            }
+            .option("about", act.getString(R.string.about)) { setMenu(false); onAction(Action.ABOUT) }
+        body.addView(faceGrid, matchWrap(t.dp(4f)))
+
+        body.addView(onCanvasOnly(sep()))
+        body.addView(onCanvasOnly(h4(R.string.file)))
         val files = OptionGrid(act, t, 3)
         for ((label, a) in listOf(
             R.string.new_sketch to Action.NEW,
-            R.string.save to Action.SAVE,
+            R.string.save_copy to Action.SAVE,
             R.string.open to Action.OPEN,
             R.string.export_ to Action.EXPORT,
             R.string.clear to Action.CLEAR,
@@ -3553,7 +3579,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 setMenu(false); onAction(a)
             }
         }
-        body.addView(files, matchWrap(t.dp(4f)))
+        body.addView(onCanvasOnly(files), matchWrap(t.dp(4f)))
 
         /*
          * `#saveDot` — green when the file on disk matches what is on screen,
@@ -3576,7 +3602,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             textSize = 11f
         }
         saveRow.addView(saveState)
-        body.addView(saveRow)
+        body.addView(onCanvasOnly(saveRow))
 
         /* the modal is taller than a phone, so it scrolls inside its card */
         sysMenu.addView(
@@ -3762,8 +3788,6 @@ class Chrome(private val act: Activity, val t: Tokens) {
         canvasLayer.addView(dock, lp(Gravity.BOTTOM, width = ViewGroup.LayoutParams.MATCH_PARENT))
         canvasLayer.addView(brushGrid, lp(Gravity.START or Gravity.CENTER_VERTICAL, left = t.px(R.dimen.brushGridLeft)))
         canvasLayer.addView(stagePanel, lp(Gravity.TOP or Gravity.END, top = t.px(R.dimen.stageTop), right = e, width = t.px(R.dimen.stagePanelW)))
-        canvasLayer.addView(scrim, lp(Gravity.CENTER, width = ViewGroup.LayoutParams.MATCH_PARENT, height = ViewGroup.LayoutParams.MATCH_PARENT))
-        canvasLayer.addView(sysMenu, lp(Gravity.CENTER, width = t.px(R.dimen.sysMenuW)))
         canvasLayer.addView(colorCard, lp(Gravity.START or Gravity.CENTER_VERTICAL, left = t.px(R.dimen.brushGridLeft), width = t.px(R.dimen.colorCardW)))
         canvasLayer.addView(slidePop, lp(Gravity.START or Gravity.CENTER_VERTICAL, left = t.px(R.dimen.brushGridLeft), width = t.px(R.dimen.slidePopW)))
         canvasLayer.addView(
@@ -3790,17 +3814,6 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 top = t.px(R.dimen.mirrorBarTop), right = t.px(R.dimen.edge),
             ),
         )
-        /* the tip sits over everything, because it names everything */
-        canvasLayer.addView(
-            tipCard,
-            lp(Gravity.TOP or Gravity.START),
-        )
-        /* top centre, clear of the readout on the left and the tool pill on
-           the right — the one strip of the top edge nothing else uses */
-        canvasLayer.addView(
-            actionPill,
-            lp(Gravity.TOP or Gravity.CENTER_HORIZONTAL, top = t.px(R.dimen.actionPillTop)),
-        )
         /* over everything: it is the other place the app can be, not a card
            laid on top of the one you are in */
         root.addView(
@@ -3821,9 +3834,27 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 height = ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
+        /*
+         * THESE BELONG TO BOTH PLACES, SO THEY ARE IN NEITHER.
+         *
+         * Settings, the tip and the action pill were children of the canvas's
+         * layer, and that layer is GONE while Home is showing. Home has a
+         * Settings button, tips on every icon, and things it announces: the
+         * button did nothing, and the rest was said to an empty room.
+         */
+        root.addView(scrim, lp(Gravity.CENTER, width = ViewGroup.LayoutParams.MATCH_PARENT, height = ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(sysMenu, lp(Gravity.CENTER, width = t.px(R.dimen.sysMenuW)))
         /* over the gallery, because renaming is something you do to what is
            on it */
         root.addView(askCard, lp(Gravity.CENTER))
+        /* the tip sits over everything, because it names everything */
+        root.addView(tipCard, lp(Gravity.TOP or Gravity.START))
+        /* top centre, clear of the readout on the left and the tool pill on
+           the right — the one strip of the top edge nothing else uses */
+        root.addView(
+            actionPill,
+            lp(Gravity.TOP or Gravity.CENTER_HORIZONTAL, top = t.px(R.dimen.actionPillTop)),
+        )
         root.addView(toastCard, lp(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = t.px(R.dimen.toastBottom)))
     }
 
@@ -4106,6 +4137,8 @@ class Chrome(private val act: Activity, val t: Tokens) {
     fun hideHoverNib() = hoverNib.hideNib()
 
     fun closePopovers() {
+        // with its keyboard, and the shade behind it
+        if (askCard.visibility == View.VISIBLE) closeAsk()
         for (p in popovers) p.visibility = View.GONE
     }
 
@@ -4124,7 +4157,19 @@ class Chrome(private val act: Activity, val t: Tokens) {
         return true
     }
 
+    /**
+     * Settings, over whichever of the app's two places you are in.
+     *
+     * Home shows the half of it that is about you. The rest is about a
+     * drawing: New, Clear, Export and the camera all act on the canvas, and
+     * from Home there is a canvas behind the shelf you cannot see, so a tap on
+     * Clear emptied a drawing that was not on screen.
+     */
     fun setMenu(open: Boolean) {
+        if (open) {
+            val show = if (galleryOpen()) View.GONE else View.VISIBLE
+            for (v in canvasSettings) v.visibility = show
+        }
         sysMenu.visibility = if (open) View.VISIBLE else View.GONE
         scrim.visibility = if (open) View.VISIBLE else View.GONE
     }
@@ -4675,10 +4720,12 @@ class Chrome(private val act: Activity, val t: Tokens) {
         }
         /* FACT: "5. Hide Sidebar — hides or expands the sidebar." */
         bar.addView(
-            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("menu").apply {
+            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("menu").named(R.string.sidebar).apply {
                 setOnClickListener {
                     homeSidebar.visibility =
                         if (homeSidebar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                    /* the tiles are laid out for the width that is left */
+                    rebuildHome()
                 }
             },
         )
@@ -4698,7 +4745,13 @@ class Chrome(private val act: Activity, val t: Tokens) {
             },
         )
         bar.addView(
-            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("plus").apply {
+            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("import").apply {
+                setOnClickListener { onAction(Action.OPEN) }
+                Tip.attach(this, tipCard, act.getString(R.string.home_open))
+            },
+        )
+        bar.addView(
+            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("folder_new").apply {
                 setOnClickListener { onHomeNewFolder() }
                 Tip.attach(this, tipCard, act.getString(R.string.home_new_folder))
             },
@@ -4713,7 +4766,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         }
         bar.addView(homeSortButton)
         bar.addView(
-            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").apply {
+            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").named(R.string.home_close).apply {
                 setOnClickListener { setGallery(false) }
             },
         )
@@ -4740,7 +4793,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             visibility = View.GONE
         }
         bar.addView(
-            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").apply {
+            IcoButton(act, t, IcoButton.SIZE_SMALL).icon("close").named(R.string.home_unpick).apply {
                 setOnClickListener { homePicked.clear(); rebuildHome() }
             },
         )
@@ -4751,7 +4804,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         }
         bar.addView(homeCount)
         for ((icon, tip, go) in listOf(
-            Triple("enter", R.string.home_rename, { onHomeRename(homePicked.toList()) }),
+            Triple("rename", R.string.home_rename, { onHomeRename(homePicked.toList()) }),
             Triple("dup", R.string.home_duplicate, { onHomeDuplicate(homePicked.toList()) }),
             Triple("export", R.string.home_export, { onHomeExport(homePicked.toList()) }),
             Triple("smooth", R.string.home_lighten, { onHomeLighten(homePicked.toList()) }),
@@ -4782,11 +4835,36 @@ class Chrome(private val act: Activity, val t: Tokens) {
          * edge — and a control that is merely underneath is still a control
          * that can be hit.
          */
-        canvasLayer.visibility = if (open) View.GONE else View.VISIBLE
+        showCanvasLayer()
         if (open) closeTop() else homePicked.clear()
     }
 
     fun galleryOpen(): Boolean = gallery.visibility == View.VISIBLE
+
+    /**
+     * Hide UI: the drawing and nothing else.
+     *
+     * Only the canvas's own controls go. All of the chrome used to, and the
+     * toast that says how to get it back is part of the chrome, so it was
+     * hidden in the same breath as it was shown.
+     */
+    var canvasHidden = false
+        set(v) { field = v; showCanvasLayer() }
+
+    private fun showCanvasLayer() {
+        canvasLayer.visibility = if (galleryOpen() || canvasHidden) View.GONE else View.VISIBLE
+    }
+
+    /** Let go of what is picked on Home, and say whether anything was. */
+    fun clearHomePicks(): Boolean {
+        if (homePicked.isEmpty()) return false
+        homePicked.clear()
+        rebuildHome()
+        return true
+    }
+
+    /** True while the keyboard belongs to a box and not to the shortcuts. */
+    fun typing(): Boolean = root.findFocus() is EditText
 
     /**
      * Fill the home screen.
@@ -5124,7 +5202,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             cornerRadius = t.rSheet
             setStroke(t.dp(1f), t.line)
         }
-        askCard.elevation = t.dpf(18f)
+        askCard.elevation = t.dpf(19f)
         askCard.setPadding(t.dp(16f), t.dp(14f), t.dp(16f), t.dp(12f))
         askCard.visibility = View.GONE
         askCard.isClickable = true
@@ -5136,6 +5214,15 @@ class Chrome(private val act: Activity, val t: Tokens) {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         askCard.addView(askTitle)
+        askBody = TextView(act).apply {
+            setTextColor(t.dim)
+            textSize = 13f
+            setLineSpacing(0f, 1.35f)
+            maxWidth = t.dp(280f)
+            setPadding(0, t.dp(6f), 0, t.dp(2f))
+            visibility = View.GONE
+        }
+        askCard.addView(askBody)
 
         askField = EditText(act).apply {
             setTextColor(t.ink)
@@ -5166,16 +5253,15 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 setOnClickListener { closeAsk() }
             },
         )
-        row.addView(
-            TextButton(act, t, small = true).apply {
-                text = act.getString(R.string.done)
-                on = true
-                setOnClickListener { commitAsk() }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginStart = t.dp(6f) }
-            },
-        )
+        askYes = TextButton(act, t, small = true).apply {
+            text = act.getString(R.string.done)
+            on = true
+            setOnClickListener { commitAsk() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = t.dp(6f) }
+        }
+        row.addView(askYes)
         askCard.addView(row)
         popover(askCard)
     }
@@ -5190,19 +5276,48 @@ class Chrome(private val act: Activity, val t: Tokens) {
     private fun closeAsk() {
         askDone = null
         askCard.visibility = View.GONE
+        if (!menuOpen()) scrim.visibility = View.GONE
         askField.clearFocus()
         (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager)
             ?.hideSoftInputFromWindow(askField.windowToken, 0)
     }
 
-    /** Ask for one line, with [initial] already in the box and selected. */
-    fun askText(title: String, initial: String, onDone: (String) -> Unit) {
+    private fun showAsk(
+        title: String, body: String?, action: String, danger: Boolean, onDone: (String) -> Unit,
+    ) {
+        closePopovers()
         askDone = onDone
         askTitle.text = title
+        /* a caption over a field, or the question itself */
+        askTitle.textSize = if (body == null) 11f else 16f
+        askTitle.letterSpacing = if (body == null) 0.08f else 0f
+        askTitle.setTextColor(if (body == null) t.dim2 else t.ink)
+        askTitle.maxWidth = t.dp(280f)
+        askBody.text = body ?: ""
+        askBody.visibility = if (body == null) View.GONE else View.VISIBLE
+        askField.visibility = if (body == null) View.VISIBLE else View.GONE
+        askYes.text = action
+        askYes.danger = danger
+        scrim.visibility = View.VISIBLE
+        askCard.visibility = View.VISIBLE
+    }
+
+    /**
+     * Ask before something that cannot be taken back.
+     *
+     * The same card as a rename, and the button says what it will do rather
+     * than OK: a dialog people have learned to dismiss is one they answer
+     * without reading.
+     */
+    fun askConfirm(title: String, body: String, action: String, onYes: () -> Unit) =
+        showAsk(title, body, action, danger = true) { onYes() }
+
+    /** Ask for one line, with [initial] already in the box and selected. */
+    fun askText(title: String, initial: String, onDone: (String) -> Unit) {
+        showAsk(title, null, act.getString(R.string.done), danger = false, onDone)
         askField.setText(initial)
         askField.setSelection(0, initial.length)
-        askCard.visibility = View.VISIBLE
         askField.requestFocus()
         (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
             as? android.view.inputmethod.InputMethodManager)
@@ -5388,9 +5503,11 @@ class Chrome(private val act: Activity, val t: Tokens) {
         inputGrid.setOn("stable", optStable)
         viewGrid.setOn("proj", optOrtho)
         viewGrid.setOn("hideui", optHideUi)
-        viewGrid.setOn("diag", optDiag)
-        viewGrid.setOn("hovernib", optHoverNib)
-        viewGrid.setOn("actionpill", optActionPill)
+        viewGrid.setOn("theme", (Color.red(backgroundColor) + Color.green(backgroundColor) +
+            Color.blue(backgroundColor)) < 3 * 128)
+        faceGrid.setOn("diag", optDiag)
+        faceGrid.setOn("hovernib", optHoverNib)
+        faceGrid.setOn("actionpill", optActionPill)
         viewGrid.setOn("orbitshow", optOrbitShow)
         viewGrid.setOn("orbitpin", optOrbitPin)
         /*

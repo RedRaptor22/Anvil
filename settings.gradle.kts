@@ -7,9 +7,9 @@ pluginManagement {
        "already on the classpath with an unknown version, so compatibility
        cannot be checked". */
     plugins {
-        id("org.jetbrains.kotlin.jvm") version "2.0.21"
-        id("org.jetbrains.kotlin.android") version "2.0.21"
-        id("com.android.application") version "8.5.2"
+        id("org.jetbrains.kotlin.jvm") version "2.2.21"
+        id("org.jetbrains.kotlin.android") version "2.2.21"
+        id("com.android.application") version "8.13.2"
     }
 }
 dependencyResolutionManagement {

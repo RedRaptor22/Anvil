@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "art.plume.anvil"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         /* PERMANENT once published: on the Play Store an applicationId can
@@ -16,7 +16,7 @@ android {
            first release. */
         applicationId = "art.plume.anvil"
         minSdk = 26            // GL ES 3.1 is universal from here, and 26 is >99% of devices
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
         /* the instrumented tests that run on an emulator and photograph it */
@@ -79,10 +79,10 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity:1.9.2")
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.activity:activity:1.11.0")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:rules:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

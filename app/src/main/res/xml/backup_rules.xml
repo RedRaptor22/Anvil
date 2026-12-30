@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. See data_extraction_rules.xml, which says why. -->
+<full-backup-content>
+    <include domain="file" path="works/" />
+    <include domain="sharedpref" path="." />
+</full-backup-content>

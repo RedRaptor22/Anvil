@@ -60,19 +60,23 @@
     <string name="brush_rectangle">Rectangle — a square section at a fixed 22mm</string>
     <string name="brush_cube">Cube — an extrusion standing on the surface</string>
     <string name="brush_flat">Marker — a blade, held flat against the guide</string>
-    <string name="brush_wide">Ribbon — a 3mm sheet lying on the guide</string>
+    <string name="brush_wide">Ribbon — a 2mm sheet lying on the guide</string>
     <string name="brush_glow">Glow — additive, and never shaded</string>
     <string name="gallery_empty">Nothing here yet. Tap + to start a note.</string>
-    <string name="gallery_curves">%1$d curves</string>
+    <plurals name="gallery_curves">
+        <item quantity="one">%1$d curve</item>
+        <item quantity="other">%1$d curves</item>
+    </plurals>
     <string name="gallery_open_now">open</string>
     <string name="work_new">New sketch</string>
     <string name="work_opened">Opened</string>
-    <string name="work_deleted">Deleted</string>
     <string name="work_unreadable">That note could not be read. It has been kept as %1$s</string>
-    <string name="work_is_open">That one is open — switch away from it first</string>
     <string name="did_undo">Undo · %1$s</string>
     <string name="did_redo">Redo · %1$s</string>
-    <string name="guide_from_selection">Guide made from %1$d curves</string>
+    <plurals name="guide_from_selection">
+        <item quantity="one">Guide made from %1$d curve</item>
+        <item quantity="other">Guide made from %1$d curves</item>
+    </plurals>
     <string name="guide_from_selection_failed">These curves do not make a surface</string>
     <string name="palette_new">New group</string>
     <string name="palette_name_hint">Name this group</string>
@@ -150,12 +154,18 @@
 
     <string name="nothing_selected">Nothing selected</string>
     <string name="moved_to_group">Moved %1$d into %2$s</string>
-    <string name="group_duplicated">Duplicated %1$d curves</string>
+    <plurals name="duplicated_curves">
+        <item quantity="one">%1$d curve duplicated</item>
+        <item quantity="other">%1$d curves duplicated</item>
+    </plurals>
     <string name="group_hidden_cannot_draw">%1$s is hidden — show it to draw in it</string>
     <string name="group_is_hidden">%1$s is hidden</string>
     <string name="group_is_empty">%1$s is empty</string>
     <string name="group_selected">%1$d selected in %2$s</string>
-    <string name="group_deleted">Group deleted with %1$d curves — undo puts both back</string>
+    <plurals name="group_deleted">
+        <item quantity="one">Group deleted with %1$d curve. Undo puts both back</item>
+        <item quantity="other">Group deleted with %1$d curves. Undo puts both back</item>
+    </plurals>
     <string name="last_group">The last group cannot be deleted</string>
 
     <!-- the liquify strip -->
@@ -181,17 +191,17 @@
     <string name="mirror_on">Mirror %1$s</string>
     <string name="mirror_off">Mirror off</string>
     <string name="lens">Lens</string>
-    <string name="opt_finger">Finger</string>
+    <string name="opt_finger">Finger draws</string>
     <string name="opt_autoguide">Auto guide</string>
     <string name="opt_isolate">Isolate</string>
     <string name="opt_clamp">Clamp</string>
     <string name="opt_holdshape">Hold shape</string>
     <string name="opt_stable">Stabiliser</string>
     <string name="opt_ortho">Ortho</string>
-    <string name="opt_theme">Theme</string>
+    <string name="opt_theme">Dark page</string>
     <string name="opt_hideui">Hide UI</string>
-    <string name="opt_guide">Guide</string>
-    <string name="opt_diag">Input</string>
+    <string name="opt_guide">Walkthrough</string>
+    <string name="opt_diag">Pen readout</string>
     <string name="view_front">Front</string>
     <string name="view_back">Back</string>
     <string name="view_right">Right</string>
@@ -253,7 +263,7 @@
     <string name="walk_b6">Anything hidden behind the guide cannot be erased or selected — cover what you want to protect, then erase freely. Toggle it under Isolate.</string>
 
     <!-- data-tip, in the web build's own words -->
-    <string name="tip_home">Reset view — F, or press and hold empty space</string>
+    <string name="tip_home">Home: all your notes</string>
     <string name="tip_export">Export — PNG, glTF/OBJ/STL or a .plume file</string>
     <string name="tip_menu">Settings</string>
     <string name="tip_help">Walkthrough</string>
@@ -340,18 +350,24 @@
     <string name="home_rename">Rename</string>
     <string name="home_duplicate">Duplicate</string>
     <string name="home_export">Export</string>
-    <string name="home_lighten">Lighten</string>
+    <string name="home_lighten">Lighten: fewer points, smaller file</string>
     <string name="home_delete">Delete</string>
     <string name="home_picked">%1$d selected</string>
-    <string name="home_notes">%1$d notes</string>
+    <plurals name="home_items">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
     <string name="sort_modified">Last modified</string>
     <string name="sort_created">Last created</string>
     <string name="sort_name">Name</string>
     <string name="folder_new">New folder</string>
     <string name="home_lightened">Lightened: %1$d points saved</string>
-    <string name="home_folder_open">Open a note to export it</string>
+    <string name="home_folder_open">That works on notes, not on folders</string>
     <string name="home_duplicated">%1$d duplicated</string>
-    <string name="home_deleted">%1$d deleted</string>
+    <plurals name="home_deleted">
+        <item quantity="one">%1$d deleted</item>
+        <item quantity="other">%1$d deleted</item>
+    </plurals>
     <string name="home_moved">%1$d moved</string>
     <string name="home_cannot_move">A folder cannot go inside itself</string>
     <string name="joy_lock">Lock</string>
@@ -371,4 +387,55 @@
     <string name="guide_replaced">New guide — the old one is in the quick menu</string>
     <string name="home_notes_heading">Notes</string>
     <string name="nav_aimed">%1$s view</string>
+
+    <!-- files, in and out -->
+    <string name="untitled">Untitled sketch</string>
+    <string name="model">Model</string>
+    <string name="save_copy">Save a copy</string>
+    <string name="saved_copy">Copy saved</string>
+    <string name="exporting">Exporting…</string>
+    <string name="importing">Reading the file…</string>
+    <string name="exported">%1$s exported</string>
+    <string name="exported_materials">Materials exported</string>
+    <string name="file_written">%1$s (%2$s)</string>
+    <string name="export_failed">Could not export this drawing</string>
+    <string name="not_a_sketch">That file is not a sketch this version can open</string>
+    <string name="no_picker">This device has no app for choosing files</string>
+    <string name="export_png">Picture of this view (PNG)</string>
+    <string name="export_obj">OBJ and materials, in millimetres</string>
+    <string name="export_stl">STL for 3D printing, in millimetres</string>
+    <string name="export_gltf">glTF 2.0, in metres</string>
+
+    <!-- asked before anything that cannot be undone -->
+    <string name="delete_one">Delete “%1$s”?</string>
+    <plurals name="delete_notes">
+        <item quantity="one">Delete %1$d note?</item>
+        <item quantity="other">Delete %1$d notes?</item>
+    </plurals>
+    <plurals name="delete_folders">
+        <item quantity="one">Delete %1$d folder?</item>
+        <item quantity="other">Delete %1$d folders?</item>
+    </plurals>
+    <string name="delete_body">The drawing is removed from this device. This cannot be undone.</string>
+    <string name="delete_body_many">The drawings are removed from this device, and so is everything inside any folder you picked. This cannot be undone.</string>
+    <string name="delete_empty_body">There is nothing in it.</string>
+
+    <string name="liquify_needs_curves">Select the curves to liquify first</string>
+    <string name="lasso_empty">Nothing inside the loop</string>
+    <string name="fill_needs_guide">Fill needs an active guide</string>
+    <plurals name="filled">
+        <item quantity="one">Filled with %1$d stroke</item>
+        <item quantity="other">Filled with %1$d strokes</item>
+    </plurals>
+
+    <string name="interface_">Interface</string>
+    <string name="about">About</string>
+    <string name="about_title">%1$s %2$s</string>
+    <string name="about_body">A sketchbook for drawing in 3D.\n\nYour drawings stay on this device. Anvil has no account, no ads and no tracking, and it does not use the internet at all. A drawing leaves only when you export it, or when your phone\'s own backup includes it.</string>
+    <string name="sidebar">Show or hide the sidebar</string>
+    <string name="home_close">Back to the open drawing</string>
+    <string name="home_unpick">Let go of what is selected</string>
+    <string name="close">Close</string>
+    <string name="brush_size">Brush size</string>
+    <string name="home_open">Open a sketch file</string>
 </resources>

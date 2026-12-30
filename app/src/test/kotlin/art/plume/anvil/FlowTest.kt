@@ -93,9 +93,11 @@ class FlowTest {
             .first()
         flip.isAccessible = true
         flip.invoke(act, InputToggle.HIDE_UI)
-        assertEquals("hide UI did not hide the chrome", View.GONE, f<View>(chrome, "root").visibility)
+        assertEquals("hide UI did not hide the chrome", View.GONE, vis(chrome, "canvasLayer"))
+        /* the toast says how to get it back, so it has to outlive the rest */
+        assertEquals("and nothing says how to bring it back", View.VISIBLE, vis(chrome, "toastCard"))
+        assertEquals(View.VISIBLE, f<View>(chrome, "root").visibility)
         flip.invoke(act, InputToggle.HIDE_UI)
-        assertEquals("showing again did not restore the chrome", View.VISIBLE, f<View>(chrome, "root").visibility)
         assertEquals("the canvas layer changed behind hide-UI", before, vis(chrome, "canvasLayer"))
     }
 

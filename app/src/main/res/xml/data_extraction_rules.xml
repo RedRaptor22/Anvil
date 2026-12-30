@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  THE DRAWINGS GO WITH YOU. There is no account and no server, so the phone's
+  own backup is the only copy anybody has but the one on the phone. Android 12
+  and up read this file; backup_rules.xml says the same thing to older ones.
+
+  Google keeps 25 MB an app and saves NOTHING once it is over. The caches are
+  not named here, so they stay out of it. A move from one phone to the next has
+  no such limit.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="works/" />
+        <include domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="works/" />
+        <include domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>

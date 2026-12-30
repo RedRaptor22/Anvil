@@ -1,6 +1,5 @@
 package art.plume.anvil
 
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
@@ -16,6 +15,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
@@ -57,6 +58,7 @@ import art.plume.core.Primitives
 import art.plume.core.Px
 import art.plume.core.Ray
 import art.plume.core.Rgba
+import art.plume.core.MeshPart
 import art.plume.core.Mirror
 import art.plume.core.Selection
 import art.plume.core.Shapes
@@ -90,7 +92,7 @@ import kotlin.math.exp
  * gesture becomes exactly ONE history step. A minute of pushing with Liquify
  * should undo at once rather than a hundred times.
  */
-class MainActivity : Activity(), Gestures.Listener {
+class MainActivity : ComponentActivity(), Gestures.Listener {
 
     private lateinit var surface: GLSurfaceView
     private lateinit var renderer: SketchRenderer
@@ -197,7 +199,6 @@ class MainActivity : Activity(), Gestures.Listener {
     /** Device pixels per dp, for the gestures that mean a distance of hand. */
     private val density: Float by lazy { resources.displayMetrics.density }
 
-    private val io = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /**
      * Reading notes, on a thread that is NOT [io].
@@ -209,6 +210,15 @@ class MainActivity : Activity(), Gestures.Listener {
     private val reader = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "reader").apply { priority = Thread.MIN_PRIORITY + 1 }
     }
+    /**
+     * Work that takes as long as the drawing is big: turning it into triangles
+     * for an export, reading a model somebody else made, lightening a note.
+     *
+     * Not [io], because a save must never wait behind one of these, and not
+     * [reader], which is stopped short when the activity goes: an export left
+     * half written is a file that will not open.
+     */
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var autosavePending = false
 
@@ -216,7 +226,7 @@ class MainActivity : Activity(), Gestures.Listener {
     private var saveState = 0
 
     /** The material file waiting for its own destination; see [exportObj]. */
-    private var pendingMtl: String? = null
+    private fun pendingMtl() = java.io.File(cacheDir, "pending.mtl")
 
     private val liveBuffer = LiveStroke()
     private var live: Stroke? = null
@@ -320,7 +330,8 @@ class MainActivity : Activity(), Gestures.Listener {
     /** Everything one joystick drag did to a guide, for a single undo step. */
     private var guideAccum: Mat4? = null
 
-    override fun onCreate(state: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val state = savedInstanceState
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -378,10 +389,11 @@ class MainActivity : Activity(), Gestures.Listener {
          * other way round, so the system decides and the canvas follows — the
          * two must not be allowed to disagree, or the chrome ends up light over
          * a black page. A document that carries its own background still wins
-         * on load (see loadDocument), which is the same precedence the web
+         * on load (see adoptTool), which is the same precedence the web
          * build has.
          */
-        docEnv.background = if (tokens.dark) DARK_PAGE else LIGHT_PAGE
+        dark = tokens.dark
+        docEnv.background = page()
         renderer.setEnvironment(docEnv)
         renderer.setDensity(resources.displayMetrics.density)
         chrome = Chrome(this, tokens)
@@ -415,6 +427,7 @@ class MainActivity : Activity(), Gestures.Listener {
         }
         setContentView(root)
 
+        readHabits()
         chrome.setPalettes(readPalettes())
         /* the renderer defers the ground shadow when changes arrive faster
            than it can rebuild it, and a WHEN_DIRTY surface will not come back
@@ -450,6 +463,38 @@ class MainActivity : Activity(), Gestures.Listener {
         pushStrokes()
         pushGuides()
         hideSystemBars()
+        onBackPressedDispatcher.addCallback(
+            this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = stepBack() },
+        )
+        /* rebuilt rather than launched, by a new font size or by Android
+           wanting the memory: go back to the canvas if that is where you were */
+        if (state != null) {
+            pendingExportWork = state.getString(KEEP_EXPORTING)
+            homeFolder = state.getString(KEEP_FOLDER)?.takeIf { it in folders }
+            homeView = state.getInt(KEEP_VIEW, homeView)
+            pushHome()
+            if (!state.getBoolean(KEEP_HOME, true)) chrome.setGallery(false)
+        }
+        if (state == null) openFrom(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEEP_HOME, chrome.galleryOpen())
+        outState.putString(KEEP_EXPORTING, pendingExportWork)
+        outState.putString(KEEP_FOLDER, homeFolder)
+        outState.putInt(KEEP_VIEW, homeView)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    /** A sketch opened from a file manager, a message or a drive. */
+    private fun openFrom(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        intent.data?.let { openDocument(it) }
     }
 
     override fun onResume() { super.onResume(); surface.onResume(); pushCamera() }
@@ -464,9 +509,17 @@ class MainActivity : Activity(), Gestures.Listener {
          * save that did not happen.
          */
         writeAutosave()
+        writeHabits()
     }
 
-    override fun onDestroy() { super.onDestroy(); io.shutdown(); reader.shutdownNow() }
+    override fun onDestroy() {
+        super.onDestroy()
+        /* onPause has written the drawing already; a debounced save still in
+           the queue would only be asking a dead screen what was on it */
+        main.removeCallbacksAndMessages(null)
+        reader.shutdownNow()
+        worker.shutdown()
+    }
 
     /**
      * `UI.applyMode` runs on resize in the browser; the same trigger here is a
@@ -477,7 +530,23 @@ class MainActivity : Activity(), Gestures.Listener {
         super.onConfigurationChanged(newConfig)
         chrome.applyMode()
         refreshControls()
+        if (chrome.galleryOpen() && !followTheme()) pushHome()
     }
+
+    /**
+     * Light or dark is baked into every view when it is made, so following the
+     * phone from one to the other means making them again, and that would
+     * throw away the undo history of whatever is being drawn. So it waits
+     * until Home is showing. Says whether it is about to happen.
+     */
+    private fun followTheme(): Boolean {
+        if (Tokens(this).dark == dark) return false
+        main.post { if (!isDestroyed) recreate() }
+        return true
+    }
+
+    /** Which of the two the chrome on screen was made in. */
+    private var dark = false
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -509,17 +578,37 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     /**
-     * Android's Back steps OUT of whatever is open rather than leaving: a
-     * selection first, then an undo, and only then the app.
+     * BACK STEPS OUT, ONE THING AT A TIME.
+     *
+     * Whatever is on top goes first: a card, a sheet, the tour, a half-made
+     * guide, a selection. With nothing left on top it goes from the canvas to
+     * Home, and from Home out of the app, which is what Back does everywhere
+     * else on the phone.
+     *
+     * It used to undo. That made the edge swipe you hit by accident while
+     * drawing the one gesture that took ink off the page, and it left no way
+     * back to Home by a route anyone would try.
      */
-    @Deprecated("Activity.onBackPressed")
-    override fun onBackPressed() {
-        if (chrome.galleryOpen()) { chrome.setGallery(false); return }
-        if (chrome.walkShowing()) { endWalk(); return }
+    private fun stepBack() {
         if (chrome.closeTop()) return
+        if (chrome.galleryOpen()) {
+            if (chrome.clearHomePicks()) return
+            val inside = homeFolder
+            if (inside != null) {
+                homeFolder = folders[inside]?.parent
+                pushHome()
+                return
+            }
+            // behind the launcher, not finished: coming back is instant then
+            moveTaskToBack(true)
+            return
+        }
+        if (hideUi) { flipInput(InputToggle.HIDE_UI); return }
+        if (chrome.walkShowing()) { endWalk(); return }
+        if (stagedGuide != null) { cancelStaging(); setTool(Tool.DRAW); return }
+        if (stamping) { endStamping(); return }
         if (sketch.selection.isNotEmpty()) { deselectAll(); return }
-        if (history.canUndo()) { history.undo(); refreshScene(); return }
-        super.onBackPressed()
+        openGallery()
     }
 
     // ---- the chrome -------------------------------------------------------
@@ -704,7 +793,7 @@ class MainActivity : Activity(), Gestures.Listener {
         }
         chrome.onResourceDelete = { id -> deleteResource(id) }
         chrome.onImportReference = {
-            startActivityForResult(
+            launchPicker(
                 Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
@@ -951,7 +1040,9 @@ class MainActivity : Activity(), Gestures.Listener {
         Action.SELECTION_TO_GUIDE -> guideFromSelection()
         Action.EXPORT -> chooseExportFormat()
         Action.MENU -> chrome.setMenu(true)
-        Action.HELP -> startWalk(0)
+        /* it points at the canvas, so that is where it has to be */
+        Action.HELP -> { chrome.setGallery(false); startWalk(0) }
+        Action.ABOUT -> showAbout()
         /*
          * THE PILL NAMES THE STEP, NOT THE BUTTON.
          *
@@ -1004,7 +1095,9 @@ class MainActivity : Activity(), Gestures.Listener {
         Action.LIQUIFY -> setTool(Tool.LIQUIFY)
         Action.DELETE -> deleteSelection()
         Action.PRESSURE -> togglePressure()
-        Action.NEW -> { clearSketch(); resetView(); pushCamera() }
+        /* A NEW NOTE IS ANOTHER NOTE. This cleared the one you were in, so
+           asking for a blank page tore up the page you had. */
+        Action.NEW -> openWork(null)
         Action.SAVE -> chooseSaveTarget()
         Action.OPEN -> chooseOpenTarget()
         Action.CLEAR -> clearSketch()
@@ -1393,7 +1486,7 @@ class MainActivity : Activity(), Gestures.Listener {
             InputToggle.ACTION_PILL -> actionPillOn = !actionPillOn
             InputToggle.HIDE_UI -> {
                 hideUi = !hideUi
-                chrome.root.visibility = if (hideUi) View.GONE else View.VISIBLE
+                chrome.canvasHidden = hideUi
                 if (hideUi) { chrome.setMenu(false); toast(getString(R.string.hideui_hint)) }
             }
         }
@@ -1767,21 +1860,22 @@ class MainActivity : Activity(), Gestures.Listener {
 
     /** An OBJ or STL becomes a guide you can paint on but not fill. */
     private fun importReference(uri: Uri) {
-        io.execute {
-            val bytes = runCatching {
-                contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
-            val name = displayName(uri)
-            val surface = when {
-                bytes == null -> null
-                Import.looksBinarySTL(bytes) -> Import.parseSTL(bytes)
-                else -> {
-                    val text = bytes.toString(Charsets.UTF_8)
-                    Import.parseOBJ(text) ?: Import.parseSTL(bytes)
+        toast(getString(R.string.importing))
+        worker.execute {
+            val name = displayName(uri).substringBeforeLast('.').ifBlank { getString(R.string.model) }
+            /* reading it AND making sense of it: a model is somebody else's
+               file, and anything at all may be in it */
+            val surface = runCatching {
+                val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                val s = if (Import.looksBinarySTL(bytes)) Import.parseSTL(bytes) else {
+                    Import.parseOBJ(bytes.toString(Charsets.UTF_8)) ?: Import.parseSTL(bytes)
                 }
-            }
+                s?.also { it.mesh }     // indexed here, not under the first stroke
+            }.getOrNull()
             main.post {
+                if (isDestroyed) return@post
                 if (surface == null) { toast(getString(R.string.import_failed)); return@post }
+                finishOpening()
                 val g = Import.asGuide(surface, name)
                 val previous = guides.active
 
@@ -1829,6 +1923,45 @@ class MainActivity : Activity(), Gestures.Listener {
                 toast(getString(R.string.imported, name))
             }
         }
+    }
+
+    /**
+     * HOW YOU LIKE TO WORK, which is about you and not about the drawing.
+     *
+     * These were set in Settings and forgotten by the next launch, so someone
+     * who draws with a finger, or never wants the action pill, said so again
+     * every morning. What belongs to a drawing travels in its file instead.
+     */
+    private fun readHabits() {
+        val p = getPreferences(MODE_PRIVATE)
+        isolate = p.getBoolean("isolate", isolate)
+        clampOff = p.getBoolean("clamp", clampOff)
+        shapeHoldOn = p.getBoolean("holdShape", shapeHoldOn)
+        hoverNibOn = p.getBoolean("hoverNib", hoverNibOn)
+        actionPillOn = p.getBoolean("actionPill", actionPillOn)
+        orbitShow = p.getBoolean("orbitShow", orbitShow)
+        if (p.contains("fingerDraws")) {
+            gestures.fingerDraws = p.getBoolean("fingerDraws", true)
+            gestures.fingerDrawsIsOurs = false
+        }
+        homeView = p.getInt("homeView", homeView)
+        homeSort = Library.Sort.entries.getOrElse(p.getInt("homeSort", 0)) { Library.Sort.MODIFIED }
+    }
+
+    private fun writeHabits() {
+        val e = getPreferences(MODE_PRIVATE).edit()
+            .putBoolean("isolate", isolate)
+            .putBoolean("clamp", clampOff)
+            .putBoolean("holdShape", shapeHoldOn)
+            .putBoolean("hoverNib", hoverNibOn)
+            .putBoolean("actionPill", actionPillOn)
+            .putBoolean("orbitShow", orbitShow)
+            .putInt("homeView", homeView)
+            .putInt("homeSort", homeSort.ordinal)
+        /* until somebody has chosen, or a pen has been seen, it is a guess
+           about the hardware and is made again next time */
+        if (!gestures.fingerDrawsIsOurs) e.putBoolean("fingerDraws", gestures.fingerDraws)
+        e.apply()
     }
 
     /**
@@ -2334,7 +2467,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 },
             ),
         )
-        toast(getString(R.string.group_duplicated, copies.size))
+        toast(counted(R.plurals.duplicated_curves, copies.size))
     }
 
     /**
@@ -2378,7 +2511,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 },
             ),
         )
-        toast(getString(R.string.group_deleted, members.size))
+        toast(counted(R.plurals.group_deleted, members.size))
     }
 
     /**
@@ -2419,7 +2552,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 },
             ),
         )
-        toast(getString(R.string.group_deleted, members.sumOf { it.size }))
+        toast(counted(R.plurals.group_deleted, members.sumOf { it.size }))
     }
 
     /**
@@ -2517,6 +2650,9 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    /** "1 curve", "2 curves": a count and its noun, agreeing. */
+    private fun counted(res: Int, n: Int): String = resources.getQuantityString(res, n, n)
 
     private fun toast(msg: String) = chrome.toast(msg)
 
@@ -2635,7 +2771,7 @@ class MainActivity : Activity(), Gestures.Listener {
 
             Tool.LIQUIFY -> {
                 val sel = sketch.selection
-                if (sel.isEmpty()) { toast("Select the curves to liquify first"); return }
+                if (sel.isEmpty()) { toast(getString(R.string.liquify_needs_curves)); return }
                 /*
                  * The disc is in pixels and follows the brush, so there is only
                  * one size to think about. Worked out HERE rather than cached
@@ -2760,12 +2896,31 @@ class MainActivity : Activity(), Gestures.Listener {
      * `k`; `[` and `]` step the lens by 15% a press.
      */
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (event.isCtrlPressed || event.isMetaPressed) {
+        /*
+         * ONLY WHEN THE CANVAS IS WHAT YOU ARE LOOKING AT.
+         *
+         * Home covers the drawing and does not stop the keys, so Ctrl+Z on the
+         * shelf undid a stroke in a note that was not on screen, and naming
+         * something with a hardware keyboard changed tools behind it.
+         */
+        if (chrome.typing()) return super.onKeyDown(keyCode, event)
+        val ctrl = event.isCtrlPressed || event.isMetaPressed
+        if (chrome.galleryOpen()) {
+            if (ctrl && keyCode == KeyEvent.KEYCODE_N) { openWork(null); return true }
+            if (ctrl && keyCode == KeyEvent.KEYCODE_O) { chooseOpenTarget(); return true }
+            if (keyCode == KeyEvent.KEYCODE_ESCAPE) { stepBack(); return true }
+            return super.onKeyDown(keyCode, event)
+        }
+        if (ctrl) {
             when (keyCode) {
-                KeyEvent.KEYCODE_Z ->
-                    if (event.isShiftPressed) { history.redo(); refreshScene() }
-                    else { history.undo(); refreshScene() }
-                KeyEvent.KEYCODE_Y -> { history.redo(); refreshScene() }
+                KeyEvent.KEYCODE_Z -> doAction(if (event.isShiftPressed) Action.REDO else Action.UNDO)
+                KeyEvent.KEYCODE_Y -> doAction(Action.REDO)
+                KeyEvent.KEYCODE_A -> chrome.onSelectAll()
+                KeyEvent.KEYCODE_D -> duplicateSelection()
+                KeyEvent.KEYCODE_N -> openWork(null)
+                KeyEvent.KEYCODE_O -> chooseOpenTarget()
+                KeyEvent.KEYCODE_S -> chooseSaveTarget()
+                KeyEvent.KEYCODE_E -> chooseExportFormat()
                 else -> return super.onKeyDown(keyCode, event)
             }
             return true
@@ -2788,7 +2943,12 @@ class MainActivity : Activity(), Gestures.Listener {
             }
             KeyEvent.KEYCODE_LEFT_BRACKET -> stepFocal(1 / 1.15)
             KeyEvent.KEYCODE_RIGHT_BRACKET -> stepFocal(1.15)
-            KeyEvent.KEYCODE_ESCAPE -> { cancelStaging(); setTool(Tool.DRAW) }
+            KeyEvent.KEYCODE_ESCAPE -> {
+                if (chrome.closeTop()) return true
+                cancelStaging(); setTool(Tool.DRAW)
+            }
+            KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL ->
+                if (sketch.selection.isNotEmpty()) deleteSelection()
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_6 -> {
                 val v = Camera.ORTHO_VIEWS[keyCode - KeyEvent.KEYCODE_1]
                 camera.applyOrthoView(v)
@@ -3513,7 +3673,10 @@ class MainActivity : Activity(), Gestures.Listener {
         renderer.setOverlay(null)
         if (lasso.size < 3) return
         val hits = Selection.lassoSelect(sketch, camera, lasso, mask())
-        toast(if (hits.isEmpty()) "Nothing inside the loop" else "${hits.size} selected")
+        toast(
+            if (hits.isEmpty()) getString(R.string.lasso_empty)
+            else getString(R.string.joy_count, hits.size),
+        )
         commitSelectionChange("Lasso select", before)
     }
 
@@ -3559,7 +3722,7 @@ class MainActivity : Activity(), Gestures.Listener {
 
     private fun duplicateSelection() {
         val before = sketch.selection
-        if (before.isEmpty()) { toast("Nothing selected"); return }
+        if (before.isEmpty()) { toast(getString(R.string.nothing_selected)); return }
         val copies = Selection.duplicate(sketch, camera)
         pushReversible("Duplicate", copies, before)
     }
@@ -3689,13 +3852,13 @@ class MainActivity : Activity(), Gestures.Listener {
                 },
             ),
         )
-        toast("${copies.size} duplicated")
+        toast(counted(R.plurals.duplicated_curves, copies.size))
         refreshScene()
     }
 
     private fun deleteSelection() {
         val doomed = sketch.selection
-        if (doomed.isEmpty()) { toast("Nothing selected"); return }
+        if (doomed.isEmpty()) { toast(getString(R.string.nothing_selected)); return }
         val before = ArrayList(sketch.strokes)
         history.run(
             Step(
@@ -3992,7 +4155,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 onUndo = { guides.setActive(previous); pushGuides(); refreshScene() },
             ),
         )
-        announce(getString(R.string.guide_from_selection, sel.size))
+        announce(counted(R.plurals.guide_from_selection, sel.size))
     }
 
     private fun openGallery() {
@@ -4000,6 +4163,7 @@ class MainActivity : Activity(), Gestures.Listener {
         writeThumbnail(currentWorkId())
         pushHome()
         chrome.setGallery(true)
+        followTheme()
     }
 
     private fun closeActiveGuide() {
@@ -4014,7 +4178,7 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     private fun fillActiveGuide() {
-        val g = guides.active ?: run { toast("Select a guide to fill"); return }
+        val g = guides.active ?: run { toast(getString(R.string.fill_needs_guide)); return }
         val proto = Stroke(
             brush = brush, color = color, baseRadius = sizeMM * MM * 0.5, opacity = opacity,
         )
@@ -4057,7 +4221,7 @@ class MainActivity : Activity(), Gestures.Listener {
                         onUndo = { for (s in r.strokes) sketch.remove(s); refreshScene() },
                     ),
                 )
-                toast("Filled with ${r.strokes.size} strokes")
+                toast(counted(R.plurals.filled, r.strokes.size))
             }
         }
     }
@@ -4102,18 +4266,11 @@ class MainActivity : Activity(), Gestures.Listener {
      * point of having a portable format at all.
      */
     private fun chooseSaveTarget() {
-        startActivityForResult(
-            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, "sketch.plume.json")
-            },
-            REQ_SAVE,
-        )
+        launchPicker(createIntent("application/json", fileStem(noteTitle()) + ".plume.json"), REQ_SAVE)
     }
 
     private fun chooseOpenTarget() {
-        startActivityForResult(
+        launchPicker(
             Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 // .plume.json files are often reported as octet-stream, so
@@ -4132,12 +4289,13 @@ class MainActivity : Activity(), Gestures.Listener {
          * geometry in it is a file that will not open anywhere.
          */
         val names = arrayOf(
-            "PNG snapshot", "OBJ + MTL (mm)", "STL binary (mm)", "glTF 2.0 (metres)",
+            getString(R.string.export_png), getString(R.string.export_obj),
+            getString(R.string.export_stl), getString(R.string.export_gltf),
         )
         AlertDialog.Builder(this)
             .setTitle(R.string.export_)
             .setItems(names) { _, which ->
-                if (which > 0 && sketch.strokes.isEmpty()) {
+                if (which > 0 && sketch.strokes.none { sketch.visible(it) }) {
                     toast(getString(R.string.nothing_to_export)); return@setItems
                 }
                 val (req, ext, mime) = when (which) {
@@ -4146,14 +4304,7 @@ class MainActivity : Activity(), Gestures.Listener {
                     2 -> Triple(REQ_EXPORT_STL, "stl", "model/stl")
                     else -> Triple(REQ_EXPORT_GLTF, "gltf", "model/gltf+json")
                 }
-                startActivityForResult(
-                    Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = mime
-                        putExtra(Intent.EXTRA_TITLE, "sketch.$ext")
-                    },
-                    req,
-                )
+                launchPicker(createIntent(mime, fileStem(noteTitle()) + "." + ext), req)
             }
             .show()
     }
@@ -4166,18 +4317,22 @@ class MainActivity : Activity(), Gestures.Listener {
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
         when (requestCode) {
-            REQ_SAVE -> writeText(uri, currentDocumentText(), "Saved")
+            REQ_SAVE -> writeText(uri, currentDocumentText(), getString(R.string.saved_copy))
             REQ_OPEN -> openDocument(uri)
             REQ_EXPORT_OBJ -> exportObj(uri)
-            REQ_EXPORT_MTL -> pendingMtl?.let {
-                writeText(uri, it, "Exported materials")
-                pendingMtl = null
+            REQ_EXPORT_MTL -> runCatching { pendingMtl().readText() }.getOrNull()?.let {
+                pendingMtl().delete()
+                writeText(uri, it, getString(R.string.exported_materials))
             }
-            REQ_EXPORT_STL -> writeBytes(uri, Export.stlBinary(Export.collect(sketch)), "Exported STL")
+            REQ_EXPORT_STL -> exportMesh(uri, Export.MM_PER_UNIT, getString(R.string.exported, "STL")) {
+                Export.stlBinary(it)
+            }
+            // glTF is defined in METRES, and a world unit already is one
             REQ_EXPORT_GLTF -> {
-                // glTF is defined in METRES, and a world unit already is one
-                val text = Export.gltfSource(Export.collect(sketch, scale = 1.0), "sketch")
-                if (text == null) toast("Nothing to export") else writeText(uri, text, "Exported glTF")
+                val name = noteTitle()
+                exportMesh(uri, 1.0, getString(R.string.exported, "glTF")) {
+                    Export.gltfSource(it, name)?.toByteArray(Charsets.UTF_8)
+                }
             }
             REQ_EXPORT_PNG -> exportPng(uri)
             REQ_EXPORT_WORK -> {
@@ -4185,7 +4340,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 pendingExportWork = null
                 val text = id?.let { runCatching { workFile(it).readText() }.getOrNull() }
                 if (text == null) toast(getString(R.string.could_not_write))
-                else writeText(uri, text, "Exported")
+                else writeText(uri, text, getString(R.string.saved_copy))
             }
             REQ_IMPORT -> importReference(uri)
         }
@@ -4216,7 +4371,7 @@ class MainActivity : Activity(), Gestures.Listener {
             }
             io.execute {
                 val ok = runCatching {
-                    contentResolver.openOutputStream(uri)?.use { out ->
+                    openToReplace(uri)?.use { out ->
                         bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                     } ?: false
                 }.getOrDefault(false)
@@ -4232,18 +4387,62 @@ class MainActivity : Activity(), Gestures.Listener {
         surface.requestRender()
     }
 
+    /** What this is, which version, and what it does with what you draw: nothing. */
+    private fun showAbout() {
+        val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.about_title, getString(R.string.app_name), v))
+            .setMessage(R.string.about_body)
+            .setPositiveButton(R.string.done, null)
+            .show()
+    }
+
     private fun exportObj(uri: Uri) {
-        val out = Export.objSource(Export.collect(sketch), "sketch")
-        writeText(uri, out.obj, "Exported OBJ")
-        pendingMtl = out.mtl ?: return
-        startActivityForResult(
-            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "model/mtl"
-                putExtra(Intent.EXTRA_TITLE, "sketch.mtl")
-            },
-            REQ_EXPORT_MTL,
-        )
+        /* the OBJ names its materials file inside itself, so the two have to be
+           called the same thing: whatever this one was saved as */
+        val stem = displayName(uri).substringBeforeLast('.')
+        exportMesh(uri, Export.MM_PER_UNIT, getString(R.string.exported, "OBJ")) { parts ->
+            val out = Export.objSource(parts, stem)
+            out.mtl?.let { mtl ->
+                /* in a file and not in memory: Android may well end the app
+                   while the picker is up, and does on a small phone */
+                pendingMtl().writeText(mtl)
+                main.post { if (!isDestroyed) askWhereMaterialsGo(out.name) }
+            }
+            out.obj.toByteArray(Charsets.UTF_8)
+        }
+    }
+
+    private fun askWhereMaterialsGo(stem: String) {
+        launchPicker(createIntent("model/mtl", "$stem.mtl"), REQ_EXPORT_MTL)
+    }
+
+    /** What this note is called, wherever that is written down. */
+    private fun noteTitle(): String {
+        val id = currentWorkId()
+        return noteName[id] ?: known[id]?.title ?: getString(R.string.untitled)
+    }
+
+    /** A note's name as a file's: without what a file name may not have in it. */
+    private fun fileStem(name: String): String =
+        name.map { if (it in "/\\:*?\"<>|" || it < ' ') '-' else it }.joinToString("")
+            .trim().trim('.').take(80).ifEmpty { getString(R.string.untitled) }
+
+    private fun createIntent(mime: String, name: String) =
+        Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mime
+            putExtra(Intent.EXTRA_TITLE, name)
+        }
+
+    /** Some tablets are sold without a file picker, and asking one for it throws. */
+    private fun launchPicker(intent: Intent, request: Int) {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, request)
+        } catch (e: android.content.ActivityNotFoundException) {
+            toast(getString(R.string.no_picker))
+        }
     }
 
     private fun currentDocumentText(): String {
@@ -4275,31 +4474,91 @@ class MainActivity : Activity(), Gestures.Listener {
         writeBytes(uri, text.toByteArray(Charsets.UTF_8), said)
 
     private fun writeBytes(uri: Uri, bytes: ByteArray, said: String) {
-        io.execute {
-            val ok = runCatching {
-                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
-            }.getOrDefault(false)
-            main.post { toast(if (ok) "$said (${bytes.size / 1024} KB)" else "Could not write the file") }
-        }
+        worker.execute { deliver(uri, bytes, said) }
     }
 
-    private fun openDocument(uri: Uri) {
-        io.execute {
-            val text = runCatching {
-                contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-            }.getOrNull()
-            main.post {
-                if (text == null) { toast("Could not read the file"); return@post }
-                loadDocument(text)
-            }
+    /** Off the UI thread: put [bytes] in the file the person picked, and say so. */
+    private fun deliver(uri: Uri, bytes: ByteArray, said: String): Boolean {
+        val ok = runCatching { openToReplace(uri)?.use { it.write(bytes) } != null }.getOrDefault(false)
+        val size = android.text.format.Formatter.formatShortFileSize(this, bytes.size.toLong())
+        main.post {
+            toast(
+                if (ok) getString(R.string.file_written, said, size)
+                else getString(R.string.could_not_write),
+            )
+        }
+        return ok
+    }
+
+    /**
+     * A stream that REPLACES what was in the file.
+     *
+     * Plain "w" stopped emptying the file first in Android 10. Saving a small
+     * sketch over a big one left the tail of the big one on the end, and that
+     * is a file nothing can read. A provider that has never heard of "wt" gets
+     * the old way, which is what it always got.
+     */
+    private fun openToReplace(uri: Uri): java.io.OutputStream? =
+        runCatching { contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: contentResolver.openOutputStream(uri)
+
+    /**
+     * Export the curves on screen, away from the UI thread.
+     *
+     * Every curve is rebuilt as triangles for this, which for a drawing of any
+     * size is seconds, and it was seconds of an app that did not answer. What
+     * it works on is a copy taken here, so the pen can go straight back down.
+     */
+    private fun exportMesh(uri: Uri, scale: Double, said: String, make: (List<MeshPart>) -> ByteArray?) {
+        val copy = Sketch()
+        for (st in sketch.strokes) if (sketch.visible(st)) copy.add(st.copyStroke().also { it.group = null })
+        toast(getString(R.string.exporting))
+        worker.execute {
+            val bytes = runCatching { make(Export.collect(copy, scale)) }.getOrNull()
+            if (bytes == null) main.post { toast(getString(R.string.export_failed)) }
+            else deliver(uri, bytes, said)
         }
     }
 
     /**
-     * Opening a file replaces the drawing, so it clears the history with it.
-     * An undo stack whose steps refer to curves from a document that is no
-     * longer open would put back strokes from someone else's sketch.
+     * OPENING A FILE ADDS A NOTE. IT NEVER REPLACES ONE.
+     *
+     * The file used to be read into the note that was already open, and half a
+     * second later the autosave wrote it there: the drawing that had been on
+     * screen was gone, with its undo history, because somebody looked at a
+     * file. So it is copied onto the shelf as a note of its own, under the
+     * file's name, and then opened like any other.
+     *
+     * It is read all the way through before anything is kept, so a photo
+     * picked by mistake says so and leaves the shelf alone.
      */
+    private fun openDocument(uri: Uri) {
+        val id = newWorkId()
+        val into = workFile(id)
+        worker.execute {
+            var why: String? = null
+            val ok = runCatching {
+                val text = contentResolver.openInputStream(uri)!!.use { it.readBytes().toString(Charsets.UTF_8) }
+                val r = Document.restore(text, Sketch(), GuideScene(), Camera())
+                why = r.reason
+                if (r.ok) writeWhole(into, text)
+                r.ok
+            }.getOrDefault(false)
+            val name = displayName(uri).removeSuffix(".json").removeSuffix(".plume").trim()
+            main.post {
+                if (isDestroyed) return@post
+                if (!ok) {
+                    toast(getString(if (why == null) R.string.import_failed else R.string.not_a_sketch))
+                    return@post
+                }
+                if (name.isNotEmpty()) noteName[id] = Library.freeName(libraryItems().map { it.name }, name)
+                homeFolder?.takeIf { it in folders }?.let { noteFolder[id] = it }
+                writeLibrary()
+                openWork(id)
+            }
+        }
+    }
+
     /**
      * WHAT THE FILE SAYS THE TOOL WAS.
      *
@@ -4338,24 +4597,12 @@ class MainActivity : Activity(), Gestures.Listener {
         pushMaterial()
         chrome.setSymmetry(mirrorAxes.isNotEmpty() || radial > 1)
         chrome.setMirrorAxes(mirrorAxes)
-        chrome.setPressure(pressureOn, pressureTarget)
+        /* the rail as well: opening a note from the shelf left it showing the
+           last note's brush, size and colour, over a pen that had this one's */
+        syncBrushControls()
         pushSettings()
         applyEnvironment(r.env)
         refreshGroups()
-    }
-
-    private fun loadDocument(text: String) {
-        val r = Document.restore(text, sketch, guides, camera)
-        if (!r.ok) { toast(r.reason ?: "Not a Plume sketch"); return }
-        adoptTool(r)
-        renderer.showGrid = r.env.grid
-        renderer.showAxis = r.env.axis
-        history.clear()
-        syncBrushControls()
-        pushCamera()
-        pushGuides()
-        refreshScene()
-        toast("Opened ${sketch.strokes.size} curves")
     }
 
     // ---- autosave -----------------------------------------------------------------
@@ -4633,7 +4880,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 val inside = Library.children(items, item.id)
                 Chrome.HomeItem(
                     item.id, item.name, folder = true, count = inside.size,
-                    subtitle = getString(R.string.home_notes, inside.size),
+                    subtitle = counted(R.plurals.home_items, inside.size),
                     thumbs = Library.cover(items, item.id)
                         .mapNotNull { thumbFile(it.id).takeIf { f -> f.exists() }?.path },
                 )
@@ -4641,7 +4888,7 @@ class MainActivity : Activity(), Gestures.Listener {
                 Chrome.HomeItem(
                     item.id, item.name, folder = false, count = item.curves,
                     subtitle = if (item.curves < 0) "" else {
-                        getString(R.string.gallery_curves, item.curves)
+                        counted(R.plurals.gallery_curves, item.curves)
                     },
                     thumbs = listOfNotNull(thumbFile(item.id).takeIf { it.exists() }?.path),
                 )
@@ -4711,7 +4958,7 @@ class MainActivity : Activity(), Gestures.Listener {
             val at = items.firstOrNull { it.id == id } ?: continue
             if (at.kind == Library.Kind.FOLDER) continue      // one thing at a time
             val text = runCatching { workFile(id).readText() }.getOrNull() ?: continue
-            val fresh = newWorkId() + "-" + made
+            val fresh = newWorkId()
             runCatching { writeWhole(workFile(fresh), text) }
             runCatching {
                 if (thumbFile(id).exists()) thumbFile(id).copyTo(thumbFile(fresh), overwrite = true)
@@ -4738,14 +4985,8 @@ class MainActivity : Activity(), Gestures.Listener {
         val id = ids.firstOrNull() ?: return
         if (folders.containsKey(id)) { toast(getString(R.string.home_folder_open)); return }
         pendingExportWork = id
-        startActivityForResult(
-            Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/json"
-                putExtra(Intent.EXTRA_TITLE, (noteName[id] ?: id) + ".plume.json")
-            },
-            REQ_EXPORT_WORK,
-        )
+        val name = libraryItems().firstOrNull { it.id == id }?.name ?: getString(R.string.untitled)
+        launchPicker(createIntent("application/json", fileStem(name) + ".plume.json"), REQ_EXPORT_WORK)
     }
 
     private var pendingExportWork: String? = null
@@ -4755,29 +4996,53 @@ class MainActivity : Activity(), Gestures.Listener {
      * decimated to reduce file size, though it may differ slightly from the
      * original."
      *
-     * Done to the file rather than to the drawing on screen, because that is
-     * what the button means here — you are tidying the shelf, not editing.
-     * The note you have open is refused rather than rewritten under you.
+     * Everything else in the note stays as it was. This used to write back the
+     * curves and nothing but the curves, so tidying the shelf took the guides,
+     * the background, the light, the brush presets and the view out of every
+     * note it touched, and no undo reached them.
+     *
+     * The open note is lightened where it is, on the canvas. The rest are done
+     * as files, away from the UI thread, and one that has been opened or saved
+     * since it was read is left alone: what is in it now is newer than this.
      */
     private fun lightenLibrary(ids: List<String>) {
+        finishOpening()
+        val notes = ids.filter { it !in folders }
+        if (notes.isEmpty()) { toast(getString(R.string.home_folder_open)); return }
         var saved = 0
-        for (id in ids) {
-            if (id == currentWorkId()) { toast(getString(R.string.work_is_open)); continue }
-            if (folders.containsKey(id)) continue
-            val text = runCatching { workFile(id).readText() }.getOrNull() ?: continue
-            val sk = Sketch()
-            val r = Document.restore(text, sk, GuideScene(), Camera().apply { resize(800, 800) })
-            if (!r.ok) continue
-            saved += Simplify.sketch(sk)
-            runCatching {
-                writeWhole(
-                    workFile(id),
-                    Document.toJsonText(sk, GuideScene(), Camera().apply { resize(800, 800) }),
-                )
+        val current = currentWorkId()
+        if (current in notes) {
+            endTransientEditing()
+            saved += Simplify.sketch(sketch)
+            if (saved > 0) {
+                /* the steps behind this one hold points that are gone now */
+                history.clear()
+                for (st in sketch.strokes) renderer.invalidate(st)
+                refreshScene()
+                writeAutosave()
             }
         }
-        pushHome()
-        toast(getString(R.string.home_lightened, saved))
+        val rest = notes.filter { it != current }
+        worker.execute {
+            for (id in rest) runCatching {
+                val file = workFile(id)
+                val stamp = file.lastModified() to file.length()
+                val sk = Sketch(); val gs = GuideScene(); val cam = Camera()
+                val r = Document.restore(file.readText(), sk, gs, cam)
+                val gone = if (r.ok) Simplify.sketch(sk) else 0
+                if (gone == 0) return@runCatching
+                val text = Document.toJsonText(sk, gs, cam, r.env, r.tool, r.carried)
+                io.submit {
+                    val untouched = stamp == file.lastModified() to file.length()
+                    if (untouched && currentWorkId() != id) { writeWhole(file, text); saved += gone }
+                }.get()
+            }
+            main.post {
+                if (isDestroyed) return@post
+                pushHome()
+                toast(getString(R.string.home_lightened, saved))
+            }
+        }
     }
 
     /**
@@ -4815,8 +5080,13 @@ class MainActivity : Activity(), Gestures.Listener {
      * note", and for a folder, "select a folder and tap the trash can icon".
      *
      * A folder takes what is inside it, which is what deleting a folder means
-     * everywhere — and is why the count is reported rather than the folder
-     * quietly taking twenty notes with it.
+     * everywhere. So it ASKS, and says how many notes are about to go: there
+     * is no undo on this screen, and one tap on a small icon used to take a
+     * folder with a year of drawings in it.
+     *
+     * The note that is open can go like any other. It could not before, and
+     * the reason it gave, "switch away from it first", was no use to someone
+     * with one note: there was nothing to switch to.
      */
     private fun deleteLibrary(ids: List<String>) {
         finishOpening()
@@ -4824,24 +5094,49 @@ class MainActivity : Activity(), Gestures.Listener {
         val doomed = LinkedHashSet<String>()
         for (id in ids) {
             doomed.add(id)
-            if (folders.containsKey(id)) {
-                for (d in Library.descendants(items, id)) doomed.add(d.id)
-            }
+            if (id in folders) for (d in Library.descendants(items, id)) doomed.add(d.id)
         }
+        if (doomed.isEmpty()) return
+        val notes = doomed.count { it !in folders }
+        val only = items.singleOrNull { it.id in doomed }
+        val what = when {
+            only != null -> getString(R.string.delete_one, only.name)
+            notes == 0 -> counted(R.plurals.delete_folders, doomed.size)
+            else -> counted(R.plurals.delete_notes, notes)
+        }
+        chrome.askConfirm(
+            what,
+            getString(
+                when {
+                    notes == 0 -> R.string.delete_empty_body
+                    doomed.size > 1 -> R.string.delete_body_many
+                    else -> R.string.delete_body
+                },
+            ),
+            getString(R.string.home_delete),
+        ) { deleteNow(doomed) }
+    }
+
+    private fun deleteNow(doomed: Set<String>) {
         if (currentWorkId() in doomed) {
-            toast(getString(R.string.work_is_open))
-            doomed.remove(currentWorkId())
+            /* a save on its way to the file would bring the note back */
+            val next = newWorkId()
+            leaveDocument()
+            getPreferences(MODE_PRIVATE).edit().putString(PREF_WORK, next).apply()
+            startBlank()
         }
-        for (id in doomed) {
-            if (folders.remove(id) != null) continue
-            workFile(id).delete()
-            thumbFile(id).delete()
-            noteFolder.remove(id); noteName.remove(id)
-        }
+        io.submit {
+            for (id in doomed) if (id !in folders) { workFile(id).delete(); thumbFile(id).delete() }
+        }.get()
+        val inside = homeFolder
+        val up = generateSequence(inside) { folders[it]?.parent }.firstOrNull { it !in doomed }
+        for (id in doomed) { folders.remove(id); noteFolder.remove(id); noteName.remove(id) }
+        homeFolder = up
         writeLibrary()
         pushHome()
-        toast(getString(R.string.home_deleted, doomed.size))
+        toast(counted(R.plurals.home_deleted, doomed.size))
     }
+
     /** `20260902-134501` as something a person would say. */
     private fun readableDate(id: String): String = runCatching {
         val d = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).parse(id)
@@ -4886,24 +5181,20 @@ class MainActivity : Activity(), Gestures.Listener {
 
     private fun openWork(id: String?) {
         finishOpening()
+        /*
+         * WRITTEN BEFORE WE LEAVE, AND WAITED FOR.
+         *
+         * The ordinary autosave hands the write to the IO queue and walks
+         * away, which is right while you are drawing and wrong here: switching
+         * A to B and back to A fast enough would have A's restore read the
+         * file before A's own write had come off the queue, and load the
+         * sketch as it was two changes ago. A page change is rare and a lost
+         * drawing is not, so this one waits.
+         */
         /* nothing half-made crosses from one note to the next */
         endTransientEditing()
-        /*
-         * WRITTEN BEFORE WE LEAVE, ON THIS THREAD.
-         *
-         * The ordinary autosave hands the write to the IO queue, which is
-         * right while you are drawing and wrong here: switching A to B and
-         * back to A fast enough would have A's restore read the file before
-         * A's own write had come off the queue, and load the sketch as it was
-         * two changes ago. A page change is rare and a lost drawing is not, so
-         * this one waits.
-         */
         saveWorkNow(currentWorkId())
-        /* The picture of the note being left was taken when Home opened over
-           it. One asked for here is answered by the NEXT frame, and by then
-           the drawing on it is the wrong one — so one still outstanding is
-           dropped, not saved under the old note's name. */
-        renderer.dropSnapshot()
+        leaveDocument()
 
         val target = id ?: newWorkId()
         /* a new note lands in the folder you were looking at, which is what
@@ -4914,20 +5205,7 @@ class MainActivity : Activity(), Gestures.Listener {
         }
         getPreferences(MODE_PRIVATE).edit().putString(PREF_WORK, target).apply()
 
-        sketch.clear()
-        guides.clear()
-        /* FACT: "Brush presets are saved per note." restoreAutosave reloads
-           them for a note that has some, and a NEW note has none — so without
-           this the rail came up carrying the last drawing's brushes and would
-           have saved them into a note they were never made in. */
-        presets.clear()
-        history.clear()
-        if (id != null) restoreAutosave()
-        refreshGroups()
-        refreshResources()
-        pushGuides()
-        refreshScene()
-        resetView(); pushCamera()
+        startBlank(restore = id != null)
         chrome.setGallery(false)
         announce(
             getString(if (id == null) R.string.work_new else R.string.work_opened),
@@ -4942,6 +5220,58 @@ class MainActivity : Activity(), Gestures.Listener {
          * belongs at the first moment those are on screen.
          */
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_WALKED, false)) startWalk(0)
+    }
+
+    /** A blank page, in the colour that goes with the chrome around it. */
+    private fun page() = if (dark) DARK_PAGE else LIGHT_PAGE
+
+    /** Nothing half-made, and nothing on its way to the file, belongs to what comes next. */
+    private fun leaveDocument() {
+        endTransientEditing()
+        /* The picture of the note being left was taken when Home opened over
+           it. One asked for here is answered by the NEXT frame, and by then
+           the drawing on it is the wrong one — so one still outstanding is
+           dropped, not saved under the old note's name. */
+        renderer.dropSnapshot()
+    }
+
+    /**
+     * AN EMPTY PAGE, AND THEN THE NOTE ON IT IF THERE IS ONE.
+     *
+     * Everything a note carries is put back to where a new one starts before
+     * the file is read, because a file only says what it says: a new note has
+     * no file at all, and used to come up in the last one's lighting, on the
+     * last one's background, with its mirror still on. What it does keep is
+     * the pen in your hand, which is yours and not the note's.
+     */
+    private fun startBlank(restore: Boolean = false) {
+        sketch.become(Sketch())
+        guides.clear()
+        /* FACT: "Brush presets are saved per note." A note that has some brings
+           them back with it, and a new one has none — so without this the rail
+           came up carrying the last drawing's brushes and would have saved
+           them into a note they were never made in. */
+        presets.clear()
+        pushPresets()
+        history.clear()
+        carried = null
+        mirrorAxes.clear()
+        radial = 1
+        chrome.setSymmetry(false)
+        chrome.setMirrorAxes(mirrorAxes)
+        pushMirror()
+        applyEnvironment(DocumentEnv().also { it.background = page() })
+        camera.focal = Tune.FOCAL_DEFAULT
+        camera.ortho = false
+        resetView()
+        /* the note opens where it was left, which is what its file says */
+        if (restore) restoreAutosave()
+        pushSettings()
+        refreshGroups()
+        refreshResources()
+        pushGuides()
+        refreshScene()
+        pushCamera()
     }
 
     /** The current document, written to [id]'s file before anything moves on. */
@@ -4974,18 +5304,11 @@ class MainActivity : Activity(), Gestures.Listener {
         val file = workFile(id)
         if (documentIsEmpty() && !file.exists()) return
         val text = currentDocumentText()
-        val ok = runCatching { writeWhole(file, text) }.isSuccess
+        /* Through the queue, and waited for. Written from here it raced the
+           autosave already in the queue, which holds an OLDER drawing: that one
+           landed second, and the last stroke was gone. */
+        val ok = runCatching { io.submit { writeWhole(file, text) }.get() }.isSuccess
         setSaveState(if (ok) 0 else 2)
-    }
-
-    private fun deleteWork(id: String) {
-        if (id == currentWorkId()) { toast(getString(R.string.work_is_open)); return }
-        workFile(id).delete()
-        thumbFile(id).delete()
-        noteFolder.remove(id); noteName.remove(id)
-        writeLibrary()
-        pushHome()
-        announce(getString(R.string.work_deleted))
     }
 
     /**
@@ -5015,9 +5338,24 @@ class MainActivity : Activity(), Gestures.Listener {
         surface.requestRender()
     }
 
-    private fun newWorkId(): String =
-        java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+    /**
+     * The moment, to the second, and never one that is taken: two notes made
+     * inside the same second were the same note, and the second one's first
+     * save was the end of the first.
+     */
+    private fun newWorkId(): String {
+        val stem = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
             .format(java.util.Date())
+        val open = getPreferences(MODE_PRIVATE).getString(PREF_WORK, null)
+        var id = stem
+        var n = 1
+        while (id == open || id in givenOut || workFile(id).exists()) id = "$stem-${n++}"
+        givenOut.add(id)
+        return id
+    }
+
+    /** Handed out, and maybe not on disk yet: an import is still reading it. */
+    private val givenOut = HashSet<String>()
 
     private fun autosaveFile() = workFile(currentWorkId())
 
@@ -5106,6 +5444,8 @@ class MainActivity : Activity(), Gestures.Listener {
         if (!f.exists()) return
         opening = reader.submit(
             java.util.concurrent.Callable {
+                /* the screen this one replaced may still be writing it */
+                runCatching { io.submit {}.get() }
                 val text = runCatching { f.readText() }.getOrNull()
                 text?.let {
                     val sk = Sketch(); val gs = GuideScene(); val cam = Camera()
@@ -5422,6 +5762,16 @@ class MainActivity : Activity(), Gestures.Listener {
     }
 
     private companion object {
+        /**
+         * THE QUEUE THAT SAVES. One thread, one write at a time, in the order
+         * they were asked for, and it outlives the activity: a screen that is
+         * replaced leaves its last save in here, and the one that replaces it
+         * waits its turn before reading the same file.
+         */
+        private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "save")
+        }
+
         const val WORK_SUFFIX = ".plume.json"
 
         /** The eraser's ring: neutral, because a rubber has no colour. */
@@ -5446,6 +5796,11 @@ class MainActivity : Activity(), Gestures.Listener {
         /** --bg, light and dark: the same two values as the colour resources. */
         private val LIGHT_PAGE = Rgba(0.925, 0.918, 0.953)
         private val DARK_PAGE = Rgba(0.082, 0.086, 0.106)
+
+        const val KEEP_HOME = "home"
+        const val KEEP_FOLDER = "folder"
+        const val KEEP_VIEW = "view"
+        const val KEEP_EXPORTING = "exporting"
 
         const val REQ_SAVE = 1
         const val REQ_OPEN = 2
