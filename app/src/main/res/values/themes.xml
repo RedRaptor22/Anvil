@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!--
       No ActionBar: the surface is the whole app.
 
@@ -9,6 +9,8 @@
     -->
     <style name="Theme.Anvil" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
+        <!-- the cursor, the text selection, and anything the system draws for us -->
+        <item name="android:colorAccent">@color/accent</item>
         <item name="android:colorForeground">@color/ink</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -22,6 +24,6 @@
           The chrome keeps clear of the cutout itself, by inset, so nothing
           lands underneath it.
         -->
-        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
     </style>
 </resources>

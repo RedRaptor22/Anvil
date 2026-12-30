@@ -17,8 +17,11 @@ android {
         applicationId = "art.plume.anvil"
         minSdk = 26            // GL ES 3.1 is universal from here, and 26 is >99% of devices
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        /* EVERY UPLOAD NEEDS A HIGHER versionCode, whether or not the last one
+           was ever let out: Play refuses a number it has seen. versionName is
+           only for people. */
+        versionCode = 10
+        versionName = "1.0.0"
         /* the instrumented tests that run on an emulator and photograph it */
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,7 +55,11 @@ android {
             signingConfigs.findByName("anvil")?.let { signingConfig = it }
         }
         release {
+            /* unsigned without the key, rather than signed with a throwaway:
+               a release that nobody can update is worse than none */
+            signingConfigs.findByName("anvil")?.let { signingConfig = it }
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -61,7 +68,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+
+    lint {
+        /* what lint calls an error stops a release; the rest is in the report */
+        checkReleaseBuilds = true
+        abortOnError = true
+    }
 
     /*
      * ROBOLECTRIC RUNS THE ANDROID HALF ON THE JVM.
@@ -75,6 +87,10 @@ android {
      * ordinary views, and that is where the crashes have been.
      */
     testOptions { unitTests { isIncludeAndroidResources = true } }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 
 dependencies {

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every icon is found BY NAME (IcoButton asks for "ic_" plus the name it was
+     given), so nothing in the code points at one and the shrinker would be
+     right to throw all of them away. The app would start, with no icons. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_*" />

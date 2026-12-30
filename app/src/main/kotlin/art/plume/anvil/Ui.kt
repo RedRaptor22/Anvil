@@ -747,7 +747,7 @@ class Tabs(
     private fun sync() {
         for ((i, b) in buttons.withIndex()) {
             b.setTextColor(if (i == selected) t.ink else t.dim)
-            b.setTypeface(null, if (i == selected) android.graphics.Typeface.BOLD else 0)
+            b.setTypeface(null, if (i == selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
     }
 

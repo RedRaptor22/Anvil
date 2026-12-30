@@ -76,4 +76,77 @@ class LayoutTest {
 
     @Test fun `the globe clears its neighbours in landscape on a phone`() =
         check("w891dp-h411dp-xhdpi")
+
+    private fun phone(q: String = "w411dp-h891dp-xhdpi"): Pair<MainActivity, Chrome> {
+        org.robolectric.RuntimeEnvironment.setQualifiers(q)
+        val act = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val chrome = f<Chrome>(act, "chrome")
+        chrome.onOpenWork(null)
+        lay(chrome)
+        return act to chrome
+    }
+
+    private fun lay(chrome: Chrome) {
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val root = f<View>(chrome, "root")
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(root.width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.EXACTLY),
+        )
+        root.layout(0, 0, root.width, root.height)
+    }
+
+    /**
+     * The app starts on Home with the canvas not laid out, so anything that
+     * measured itself there measured nothing. Every sheet was meant to be off
+     * the bottom of the screen by its own height, and was not.
+     */
+    @Test fun `the first drawing on a phone opens on the canvas and not on a sheet`() {
+        val (_, chrome) = phone()
+        for (name in listOf("stagePanel", "toolPill", "brushRail", "joyPanel")) {
+            assertTrue("$name is open", f<View>(chrome, name).visibility != View.VISIBLE)
+        }
+        val dock = rectOf(f<View>(chrome, "dock"))
+        assertTrue("no dock", dock.height() > 0)
+
+        chrome.toggleStage(); lay(chrome)
+        val stage = f<View>(chrome, "stagePanel")
+        assertTrue("the Stage did not open", stage.visibility == View.VISIBLE && stage.translationY == 0f)
+        assertTrue("the Stage is over the dock", rectOf(stage).bottom <= dock.top)
+
+        chrome.toggleSheet(f(chrome, "brushRail")); lay(chrome)
+        assertTrue("two sheets at once", stage.visibility != View.VISIBLE)
+        val rail = rectOf(f<View>(chrome, "brushRail"))
+        assertTrue("the brush sheet is ${rail.height()}px tall", rail.height() < dock.height() * 2)
+        for (part in listOf("sizeVal", "opacityVal", "colorDot")) {
+            val r = rectOf(f<View>(chrome, part))
+            assertTrue("$part is off the screen at $r", r.width() > 0 && rail.contains(r))
+        }
+        assertTrue(chrome.closeTop()); lay(chrome)
+        assertTrue("Back left it open", f<View>(chrome, "brushRail").visibility != View.VISIBLE)
+    }
+
+    /** It lay on top of the button that makes a guide. */
+    @Test fun `nothing on a phone covers the guide bar`() {
+        val (_, chrome) = phone()
+        val bar = rectOf(f<View>(chrome, "ctxBar"))
+        assertTrue("no guide bar", bar.width() > 0)
+        for (name in listOf("penPill", "dock", "viewInfo", "topLeft", "navGlobe")) {
+            val other = rectOf(f<View>(chrome, name))
+            assertTrue("$name $other is over the guide bar $bar", !Rect.intersects(other, bar))
+        }
+    }
+
+    /** Turning a phone and turning it back puts every control where it was. */
+    @Test fun `the brush rail survives being a sheet`() {
+        val (_, chrome) = phone("w1280dp-h800dp-xhdpi")
+        val rail = f<android.widget.LinearLayout>(chrome, "brushRail")
+        val before = (0 until rail.childCount).map { rail.getChildAt(it) }
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-xhdpi")
+        chrome.applyMode()
+        assertTrue(rail.childCount != before.size)
+        org.robolectric.RuntimeEnvironment.setQualifiers("w1280dp-h800dp-xhdpi")
+        chrome.applyMode()
+        org.junit.Assert.assertEquals(before, (0 until rail.childCount).map { rail.getChildAt(it) })
+    }
 }

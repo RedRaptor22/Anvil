@@ -534,4 +534,16 @@ class FlowTest {
         assertEquals(View.VISIBLE, vis(chrome, "canvasLayer"))
         assertEquals("the dock should carry the tools on a phone", View.VISIBLE, vis(chrome, "dock"))
     }
+
+    /** The tip took the long press, and a hold is the only way to pick one to delete. */
+    @Test
+    fun `holding a brush preset picks it`() {
+        val act = launch()
+        val chrome = f<Chrome>(act, "chrome")
+        chrome.onOpenWork(null)
+        chrome.onPresetAdd()
+        f<View>(chrome, "presetToggle").performClick()
+        f<android.widget.LinearLayout>(chrome, "presetStrip").getChildAt(0).performLongClick()
+        assertEquals(1, f<Set<Int>>(chrome, "presetPicked").size)
+    }
 }

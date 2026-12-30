@@ -6,22 +6,9 @@
     <string name="clear">Clear</string>
 
     <!-- tools, in the order the row shows them -->
-    <string name="tool_draw">Draw</string>
-    <string name="tool_erase">Erase</string>
-    <string name="tool_vacuum">Vacuum</string>
-    <string name="tool_smooth">Smooth</string>
-    <string name="tool_select">Select</string>
-    <string name="tool_lasso">Lasso</string>
-    <string name="tool_liquify">Liquify</string>
-    <string name="tool_guide">Guide</string>
-    <string name="tool_flat">Flat</string>
 
-    <string name="fill">Fill</string>
     <string name="duplicate">Duplicate</string>
     <string name="delete">Delete</string>
-    <string name="close_guide">Close guide</string>
-    <string name="mirror">Mirror</string>
-    <string name="save">Save</string>
     <string name="open">Open</string>
     <string name="export_">Export</string>
     <string name="new_sketch">New sketch</string>
@@ -62,7 +49,11 @@
     <string name="brush_flat">Marker — a blade, held flat against the guide</string>
     <string name="brush_wide">Ribbon — a 2mm sheet lying on the guide</string>
     <string name="brush_glow">Glow — additive, and never shaded</string>
-    <string name="gallery_empty">Nothing here yet. Tap + to start a note.</string>
+    <string name="gallery_empty">Draw something in 3D</string>
+    <string name="gallery_empty_body">Your first stroke becomes a surface. Every stroke after that is drawn on it, with real depth you can turn around.</string>
+    <string name="gallery_start">Start a sketch</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="folder_empty_body">Start a sketch in it, or hold one of your notes and drag it here.</string>
     <plurals name="gallery_curves">
         <item quantity="one">%1$d curve</item>
         <item quantity="other">%1$d curves</item>
@@ -96,7 +87,6 @@
     <string name="preset_full">That is as many presets as a note holds</string>
     <string name="lq_undo_all">Undo all — back to before liquify</string>
     <string name="lq_compare">Hold to compare with the before</string>
-    <string name="lq_apply">Apply</string>
     <string name="lq_reverted">Back to before liquify</string>
     <string name="group_hidden_draw">That group is hidden — show it to draw in it</string>
 
@@ -232,6 +222,7 @@
     <string name="joy_size">Size</string>
     <string name="joy_nothing">Nothing selected</string>
     <string name="joy_axis">%1$s along %2$s</string>
+    <string name="move_needs_selection">Select a curve or a guide first, then move it here</string>
     <string name="joy_count">%1$d selected</string>
 
     <!-- the Import tab -->
@@ -381,7 +372,6 @@
     <string name="tip_group_curves">Select the curves in this group</string>
     <string name="group_merged">Merged %1$d groups</string>
     <string name="group_merge_needs_two">Pick two groups to merge</string>
-    <string name="group_pick_first">Hold a group to pick it</string>
     <string name="opt_orbit_show">Orbit dot</string>
     <string name="opt_orbit_pin">Pin orbit</string>
     <string name="guide_replaced">New guide — the old one is in the quick menu</string>
@@ -401,10 +391,14 @@
     <string name="export_failed">Could not export this drawing</string>
     <string name="not_a_sketch">That file is not a sketch this version can open</string>
     <string name="no_picker">This device has no app for choosing files</string>
-    <string name="export_png">Picture of this view (PNG)</string>
-    <string name="export_obj">OBJ and materials, in millimetres</string>
-    <string name="export_stl">STL for 3D printing, in millimetres</string>
-    <string name="export_gltf">glTF 2.0, in metres</string>
+    <string name="export_png">PNG</string>
+    <string name="export_png_for">A picture of the view, as it is on screen</string>
+    <string name="export_obj">OBJ</string>
+    <string name="export_obj_for">For Blender and most 3D programs, with colours</string>
+    <string name="export_stl">STL</string>
+    <string name="export_stl_for">For 3D printing. Shape only, in millimetres</string>
+    <string name="export_gltf">glTF</string>
+    <string name="export_gltf_for">For the web and game engines, with colours</string>
 
     <!-- asked before anything that cannot be undone -->
     <string name="delete_one">Delete “%1$s”?</string>

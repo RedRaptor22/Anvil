@@ -418,11 +418,14 @@ class Chrome(private val act: Activity, val t: Tokens) {
     private lateinit var askField: EditText
     private lateinit var askBody: TextView
     private lateinit var askYes: TextButton
+    private lateinit var askNo: TextButton
+    private lateinit var askList: LinearLayout
     private var askDone: ((String) -> Unit)? = null
     private val homePicked = LinkedHashSet<String>()
     private var homeItems: List<HomeItem> = emptyList()
     private var homePath2: List<Pair<String, String>> = emptyList()
     private var homeSort = 0
+    private var tileW = 0
     private var homeView = HOME_RECENTS
     private var homeCurrent: String? = null
 
@@ -602,6 +605,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
 
     /** What Settings only shows over a drawing, because it acts on one. */
     private val canvasSettings = ArrayList<View>()
+    private var modeApplied = false
     private lateinit var stableBar: HSlider
     private lateinit var radialBar: HSlider
     private lateinit var focalBar: HSlider
@@ -664,6 +668,9 @@ class Chrome(private val act: Activity, val t: Tokens) {
         popovers.add(v)
     }
     private var railHidden = false
+
+    /** The rail's controls in order, with the measurements the column gives them. */
+    private val railParts = ArrayList<Pair<View, LinearLayout.LayoutParams>>()
 
     /*
      * Which sheet is open, tracked rather than read back off translationY: a
@@ -1146,6 +1153,10 @@ class Chrome(private val act: Activity, val t: Tokens) {
         inject.setOnClickListener { select(Tool.INJECT) }
         brushRail.addView(inject)
         toolButtons[Tool.INJECT] = inject
+        for (i in 0 until brushRail.childCount) {
+            val part = brushRail.getChildAt(i)
+            railParts.add(part to part.layoutParams as LinearLayout.LayoutParams)
+        }
 
         /* `#railTab` — the edge tab that slides the rail out of the way. */
         railTab.addView(
@@ -1155,6 +1166,58 @@ class Chrome(private val act: Activity, val t: Tokens) {
         )
         railTab.setPadding(0, 0, 0, 0)
         railTab.setOnClickListener { setRailHidden(!railHidden) }
+    }
+
+    /**
+     * THE RAIL ON ITS SIDE.
+     *
+     * On a phone this is a sheet the width of the screen, and it kept the
+     * column it is on a tablet: nine controls one above another down the
+     * middle of an empty panel, over half the drawing. Turned on its side it
+     * is one row, with the presets, when they are asked for, in a row of their
+     * own that scrolls.
+     */
+    private fun layRail(row: Boolean) {
+        for ((part, _) in railParts) reparent(part)
+        brushRail.removeAllViews()
+        presetStrip.orientation = if (row) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (!row) {
+            for ((part, params) in railParts) brushRail.addView(part, params)
+            return
+        }
+        val across = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        for ((part, params) in railParts) {
+            if (part === presetStrip || params.height == t.px(R.dimen.hair)) continue
+            if (across.childCount > 0) {
+                across.addView(View(act), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+            val wide = part === sizeVal || part === opacityVal
+            across.addView(
+                part,
+                LinearLayout.LayoutParams(
+                    if (wide) t.dp(44f) else params.width,
+                    if (wide) t.dp(30f) else params.height,
+                ),
+            )
+        }
+        brushRail.addView(
+            across,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        brushRail.addView(
+            android.widget.HorizontalScrollView(act).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(presetStrip)
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
     }
 
     private fun railValueParams() = LinearLayout.LayoutParams(
@@ -2011,15 +2074,23 @@ class Chrome(private val act: Activity, val t: Tokens) {
         )
         for ((m, b) in joyModes) b.on = m == joyMode
         joyTarget.text = joyLabel
-        /* the gizmo needs something to transform, and liquify owns the
-           selection while it is running */
-        joyPanel.visibility =
-            if ((selectionCount > 0 || guideSelected) && tool != Tool.LIQUIFY) {
-                View.VISIBLE
-            } else {
-                View.GONE
-            }
+        showJoy()
         liquifyPanel.visibility = View.GONE
+    }
+
+    /** The gizmo needs something to transform, and liquify owns the selection
+       while it is running. */
+    private fun joyHasWork() = (selectionCount > 0 || guideSelected) && tool != Tool.LIQUIFY
+
+    /** Beside the canvas it is there whenever it is any use. As a sheet it
+       waits to be asked for, and goes when there is nothing left to move. */
+    private fun showJoy() {
+        if (!compact) {
+            joyPanel.visibility = if (joyHasWork()) View.VISIBLE else View.GONE
+        } else if (isSheetOpen(joyPanel) && !joyHasWork()) {
+            openSheet = null
+            slideSheet(joyPanel, open = false)
+        }
     }
 
     private fun buildStagePanel() {
@@ -2668,6 +2739,8 @@ class Chrome(private val act: Activity, val t: Tokens) {
         )
         if (control != null) {
             (control.parent as? ViewGroup)?.removeView(control)
+            /* the rail squeezes these into its own width; here there is room */
+            (control as? DragValue)?.setPadding(t.dp(7f), t.dp(3f), t.dp(7f), t.dp(3f))
             addView(control)
         }
         layoutParams = matchWrap(t.dp(8f))
@@ -2750,7 +2823,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 View(act).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         t.px(R.dimen.brushDot), t.px(R.dimen.brushDot),
-                    ).apply { bottomMargin = t.dp(4f) }
+                    ).apply { bottomMargin = t.dp(4f); if (compact) marginEnd = t.dp(8f) }
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
                         setColor(row.color)
@@ -2768,11 +2841,6 @@ class Chrome(private val act: Activity, val t: Tokens) {
                             rebuildPresets()
                         }
                     }
-                    setOnLongClickListener {
-                        if (!presetPicked.remove(i)) presetPicked.add(i)
-                        rebuildPresets()
-                        true
-                    }
                     Tip.attach(
                         this, tipCard,
                         act.getString(
@@ -2782,6 +2850,14 @@ class Chrome(private val act: Activity, val t: Tokens) {
                             row.sizeMM.toInt(),
                         ),
                     )
+                    /* AFTER the tip, which takes the long press for itself. The
+                       other way round a hold only ever named the preset, and
+                       picking one is the only way there is to delete it. */
+                    setOnLongClickListener {
+                        if (!presetPicked.remove(i)) presetPicked.add(i)
+                        rebuildPresets()
+                        true
+                    }
                 },
             )
         }
@@ -3684,7 +3760,9 @@ class Chrome(private val act: Activity, val t: Tokens) {
         slot(R.string.redo, "redo") { onAction(Action.REDO) }
         slot(R.string.tools, "tools") { toggleSheet(toolPill) }
         slot(R.string.brush, "brush") { toggleSheet(brushRail) }
-        slot(R.string.joy_move, "joy") { toggleSheet(joyPanel) }
+        slot(R.string.joy_move, "joy") {
+            if (joyHasWork()) toggleSheet(joyPanel) else toast(act.getString(R.string.move_needs_selection))
+        }
         slot(R.string.stage, "stage") { toggleSheet(stagePanel) }
         dock.visibility = View.GONE
     }
@@ -3868,6 +3946,12 @@ class Chrome(private val act: Activity, val t: Tokens) {
      */
     fun applyMode() {
         val narrow = act.resources.configuration.screenWidthDp < 720
+        /* beside the tiles on a tablet; on a phone it would leave them one
+           column wide, so it starts away and the menu button brings it */
+        if (::homeSidebar.isInitialized && (narrow != compact || !modeApplied)) {
+            homeSidebar.visibility = if (narrow) View.GONE else View.VISIBLE
+        }
+        modeApplied = true
         compact = narrow
         val e = t.px(if (narrow) R.dimen.edgeCompact else R.dimen.edge)
 
@@ -3883,28 +3967,55 @@ class Chrome(private val act: Activity, val t: Tokens) {
         undoPill.visibility = if (narrow) View.GONE else View.VISIBLE
         /* the ONE thing that does not go away on a phone: undo and redo have
            dock slots, and this has nowhere else to be */
-        penPill.layoutParams = lp(
-            Gravity.BOTTOM or Gravity.START,
-            left = e,
-            bottom = if (narrow) t.px(R.dimen.dockH) + e else t.px(R.dimen.penPillBottom),
-        )
+        /* under the home cluster there. In the corner it has on a tablet it lay
+           over the end of the guide bar, on top of the first tool in it, which
+           is the one that makes a guide */
+        penPill.layoutParams =
+            if (narrow) lp(Gravity.TOP or Gravity.START, top = e + t.dp(60f), left = e)
+            else lp(Gravity.BOTTOM or Gravity.START, left = e, bottom = t.px(R.dimen.penPillBottom))
         dock.visibility = if (narrow) View.VISIBLE else View.GONE
 
+        openSheet = null
+        if (narrow && railHidden) setRailHidden(false)
         for (sheet in listOf(toolPill, brushRail, stagePanel, joyPanel)) {
+            sheet.animate().cancel()
             if (narrow) asSheet(sheet) else asRail(sheet)
+        }
+        /* beside the rail, or over the sheet the rail becomes: there the button
+           that opens each of these is along the bottom of the screen */
+        for ((card, wide) in listOf(
+            brushGrid to ViewGroup.LayoutParams.WRAP_CONTENT,
+            colorCard to t.px(R.dimen.colorCardW),
+            slidePop to t.px(R.dimen.slidePopW),
+        )) {
+            card.layoutParams =
+                if (narrow) lp(
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                    bottom = t.px(R.dimen.dockH) + t.dp(84f), width = wide,
+                ) else lp(
+                    Gravity.START or Gravity.CENTER_VERTICAL,
+                    left = t.px(R.dimen.brushGridLeft), width = wide,
+                )
         }
         if (narrow) {
             ctxBar.layoutParams = lp(
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
                 left = e, right = e, bottom = t.px(R.dimen.dockH) + e,
             )
+            /* clear of the guide bar, which is always there and is not
+               something to read a message through */
             toastCard.layoutParams = lp(
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-                bottom = t.px(R.dimen.dockH) + t.dp(18f),
+                left = e, right = e, bottom = t.px(R.dimen.dockH) + e + t.dp(60f),
             )
             selBar.layoutParams = lp(
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-                bottom = t.px(R.dimen.dockH) + t.dp(18f),
+                bottom = t.px(R.dimen.dockH) + e + t.dp(60f),
+            )
+            walkPanel.layoutParams = lp(
+                Gravity.BOTTOM, left = e, right = e,
+                bottom = t.px(R.dimen.dockH) + e + t.dp(60f),
+                width = ViewGroup.LayoutParams.MATCH_PARENT,
             )
             liquifyPanel.layoutParams = lp(
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
@@ -3916,6 +4027,10 @@ class Chrome(private val act: Activity, val t: Tokens) {
             )
         } else {
             ctxBar.layoutParams = lp(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = t.px(R.dimen.ctxBottom))
+            walkPanel.layoutParams = lp(
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+                bottom = t.px(R.dimen.walkBottom), width = t.px(R.dimen.walkW),
+            )
             toastCard.layoutParams = lp(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = t.px(R.dimen.toastBottom))
             selBar.layoutParams = lp(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, bottom = t.px(R.dimen.selBarBottom))
             liquifyPanel.layoutParams = lp(
@@ -3943,7 +4058,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 rebuildToolPill(twoColumns = false)
             }
             brushRail -> {
-                v.orientation = LinearLayout.VERTICAL
+                layRail(row = false)
                 v.layoutParams = lp(
                     Gravity.START or Gravity.CENTER_VERTICAL,
                     left = e, width = t.px(R.dimen.brushRailW),
@@ -3968,9 +4083,15 @@ class Chrome(private val act: Activity, val t: Tokens) {
     }
 
     /**
-     * The compact shape: full width, pinned above the dock, and translated
-     * off the bottom until it is opened. The transform hides it rather than
-     * `display:none`, because `display:none` would kill the slide.
+     * The compact shape: full width, pinned above the dock, and NOT THERE
+     * until it is opened.
+     *
+     * The web build keeps a shut sheet laid out and pushes it off the bottom of
+     * the page, so that it has something to slide. That needs its height, and
+     * the app starts on Home with the canvas not laid out at all: every sheet
+     * was pushed down by the height of nothing. So the first drawing on a phone
+     * opened with the Stage over half of it and the dock underneath, and no way
+     * to reach a tool.
      */
     private fun asSheet(v: LinearLayout) {
         (v.background as? GradientDrawable)?.cornerRadii = floatArrayOf(
@@ -3982,10 +4103,9 @@ class Chrome(private val act: Activity, val t: Tokens) {
         )
         val p = t.px(R.dimen.sheetPad)
         v.setPadding(p, p, p, p)
-        v.visibility = View.VISIBLE
-        v.post { if (!isSheetOpen(v)) v.translationY = offscreen(v) }
+        v.visibility = View.GONE
         if (v === toolPill) { v.orientation = LinearLayout.VERTICAL; rebuildToolPill(twoColumns = true) }
-        if (v === brushRail) v.orientation = LinearLayout.VERTICAL
+        if (v === brushRail) layRail(row = true)
     }
 
     /**
@@ -4089,9 +4209,6 @@ class Chrome(private val act: Activity, val t: Tokens) {
 
     private fun isSheetOpen(v: View) = openSheet === v
 
-    /** Far enough down to clear the sheet AND its shadow. */
-    private fun offscreen(v: View) = (v.height + t.dp(90f)).toFloat()
-
     fun toggleSheet(v: LinearLayout) {
         if (!compact) {
             if (v === stagePanel) {
@@ -4101,12 +4218,30 @@ class Chrome(private val act: Activity, val t: Tokens) {
             return
         }
         val open = isSheetOpen(v)
-        for (other in listOf(toolPill, brushRail, stagePanel, joyPanel)) {
-            if (other !== v) other.animate().translationY(offscreen(other)).setDuration(220).start()
-        }
+        openSheet?.let { if (it !== v) slideSheet(it, open = false) }
         openSheet = if (open) null else v
-        v.animate().translationY(if (open) offscreen(v) else 0f).setDuration(220).start()
+        /* a card opened from a sheet has nothing to belong to without it */
+        closePopovers()
+        slideSheet(v, !open)
         refresh()
+    }
+
+    private fun slideSheet(v: LinearLayout, open: Boolean) {
+        v.animate().cancel()
+        if (open) {
+            if (v.visibility != View.VISIBLE) {
+                v.measure(
+                    View.MeasureSpec.makeMeasureSpec(canvasLayer.width, View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(canvasLayer.height, View.MeasureSpec.AT_MOST),
+                )
+                v.translationY = v.measuredHeight.toFloat()
+                v.visibility = View.VISIBLE
+            }
+            v.animate().translationY(0f).setDuration(220).withEndAction(null).start()
+        } else {
+            v.animate().translationY((v.height + t.dp(90f)).toFloat()).setDuration(220)
+                .withEndAction { if (compact && !isSheetOpen(v)) v.visibility = View.GONE }.start()
+        }
     }
 
     private fun togglePopover(v: View) {
@@ -4644,40 +4779,11 @@ class Chrome(private val act: Activity, val t: Tokens) {
             HOME_FOLDERS to ("folder" to R.string.home_folders),
         )) {
             val (iconName, label) = pair
-            val glyph = ImageView(act).apply {
-                setImageResource(
-                    act.resources.getIdentifier(
-                        "ic_$iconName", "drawable", act.packageName,
-                    ),
-                )
-                imageTintList = android.content.res.ColorStateList.valueOf(
-                    if (view == HOME_FOLDERS) t.green else t.ink,
-                )
-                layoutParams = LinearLayout.LayoutParams(t.dp(18f), t.dp(18f))
-                    .apply { marginEnd = t.dp(10f) }
+            val nav = navRow(iconName, label, if (view == HOME_FOLDERS) t.green else t.ink) {
+                onHomeView(view)
             }
-            val text = TextView(act).apply {
-                this.text = act.getString(label)
-                setTextColor(t.ink)
-                textSize = 14f
-                layoutParams = LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f,
-                )
-            }
-            val row = LinearLayout(act).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                setPadding(t.dp(10f), t.dp(9f), t.dp(10f), t.dp(9f))
-                addView(glyph)
-                addView(text)
-                setOnClickListener { onHomeView(view) }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = t.dp(2f) }
-            }
-            homeViews[view] = NavRow(row, text)
-            homeSidebar.addView(row)
+            homeViews[view] = nav
+            homeSidebar.addView(nav.row)
         }
         homeSidebar.addView(
             /* the room between the views and the two at the bottom. The rule
@@ -4688,25 +4794,43 @@ class Chrome(private val act: Activity, val t: Tokens) {
             },
         )
         homeSidebar.addView(separator(act, t))
-        homeSidebar.addView(
-            TextButton(act, t, small = true).apply {
-                text = act.getString(R.string.home_settings)
-                setOnClickListener { onAction(Action.MENU) }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = t.dp(4f) }
-            },
-        )
-        homeSidebar.addView(
-            TextButton(act, t, small = true).apply {
-                text = act.getString(R.string.home_support)
-                setOnClickListener { onAction(Action.HELP) }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            },
-        )
+        homeSidebar.addView(navRow("gear", R.string.home_settings, t.ink) { onAction(Action.MENU) }.row)
+        homeSidebar.addView(navRow("help", R.string.home_support, t.ink) { onAction(Action.HELP) }.row)
         return homeSidebar
+    }
+
+    /** An icon and a word, the whole width of the sidebar and all of it live. */
+    private fun navRow(iconName: String, label: Int, tint: Int, go: () -> Unit): NavRow {
+        val text = TextView(act).apply {
+            text = act.getString(label)
+            setTextColor(t.ink)
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val row = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = t.dp(44f)
+            setPadding(t.dp(10f), 0, t.dp(10f), 0)
+            addView(
+                ImageView(act).apply {
+                    setImageResource(
+                        act.resources.getIdentifier("ic_$iconName", "drawable", act.packageName),
+                    )
+                    imageTintList = android.content.res.ColorStateList.valueOf(tint)
+                    layoutParams = LinearLayout.LayoutParams(t.dp(18f), t.dp(18f))
+                        .apply { marginEnd = t.dp(10f) }
+                },
+            )
+            addView(text)
+            setOnClickListener { go() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { bottomMargin = t.dp(2f) }
+        }
+        return NavRow(row, text)
     }
 
     /** FACT: items 1, 5, 6, 7 and 8 — refresh, hide, path, new folder, sort. */
@@ -4917,18 +5041,14 @@ class Chrome(private val act: Activity, val t: Tokens) {
 
         val wide = act.resources.displayMetrics.widthPixels -
             (if (homeSidebar.visibility == View.VISIBLE) t.dp(176f) else 0) - t.dp(32f)
-        val cols = ((wide / t.dp(TILE_DP)).coerceAtLeast(1)).coerceAtMost(6)
+        val cols = (wide / t.dp(TILE_DP)).coerceIn(if (compact) 2 else 1, 8)
+        /* the row is filled, so the last column ends where the page does; a
+           shelf with one note on it does not get one enormous note */
+        tileW = minOf(wide / cols - t.dp(10f), t.dp(TILE_DP * 1.6f))
         homeBody.removeAllViews()
 
         if (homeItems.isEmpty()) {
-            homeBody.addView(
-                TextView(act).apply {
-                    text = act.getString(R.string.gallery_empty)
-                    setTextColor(t.dim)
-                    textSize = 13f
-                    setPadding(t.dp(4f), t.dp(18f), 0, 0)
-                },
-            )
+            homeBody.addView(emptyShelf())
             return
         }
 
@@ -4944,6 +5064,60 @@ class Chrome(private val act: Activity, val t: Tokens) {
          */
         section(R.string.home_folders, homeItems.filter { it.folder }, cols)
         section(R.string.home_notes_heading, homeItems.filter { !it.folder }, cols)
+    }
+
+    /**
+     * THE FIRST THING ANYBODY SEES.
+     *
+     * A new install opens on a shelf with nothing on it, and what stood here
+     * was one grey line in the corner of a blank page. It says what the app is
+     * for and has the button in the middle, because a person who has never
+     * used it does not know that the + at the bottom is where it starts.
+     */
+    private fun emptyShelf(): View = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(t.dp(24f), t.dp(72f), t.dp(24f), t.dp(24f))
+        val inFolder = homePath2.isNotEmpty()
+        addView(
+            ImageView(act).apply {
+                setImageResource(if (inFolder) R.drawable.ic_folder else R.drawable.ic_guide)
+                imageTintList = android.content.res.ColorStateList.valueOf(if (inFolder) t.green else t.accent)
+                layoutParams = LinearLayout.LayoutParams(t.dp(56f), t.dp(56f))
+            },
+        )
+        fun line(words: Int, size: Float, color: Int, bold: Boolean, top: Float) = addView(
+            TextView(act).apply {
+                text = act.getString(words)
+                setTextColor(color)
+                textSize = size
+                gravity = Gravity.CENTER
+                maxWidth = t.dp(340f)
+                setLineSpacing(0f, 1.3f)
+                if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, t.dp(top), 0, 0)
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
+        line(if (inFolder) R.string.folder_empty else R.string.gallery_empty, 19f, t.ink, true, 14f)
+        line(if (inFolder) R.string.folder_empty_body else R.string.gallery_empty_body, 13.5f, t.dim, false, 6f)
+        addView(
+            TextButton(act, t).apply {
+                text = act.getString(R.string.gallery_start)
+                on = true
+                minHeight = t.dp(44f)
+                setPadding(t.dp(20f), t.dp(8f), t.dp(20f), t.dp(8f))
+                setOnClickListener { onOpenWork(null) }
+            },
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = t.dp(20f) },
+        )
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
     }
 
     private fun section(heading: Int, items: List<HomeItem>, cols: Int) {
@@ -5046,7 +5220,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
             }
             setPadding(t.dp(8f), t.dp(8f), t.dp(8f), t.dp(8f))
             layoutParams = GridLayout.LayoutParams().apply {
-                width = t.dp(TILE_DP) - t.dp(10f)
+                width = tileW
                 setMargins(t.dp(5f), t.dp(5f), t.dp(5f), t.dp(5f))
             }
             setOnClickListener {
@@ -5102,12 +5276,16 @@ class Chrome(private val act: Activity, val t: Tokens) {
             }
         }
 
+        /* a phone's canvas is taller than it is wide, and so is a picture of it */
+        val artH = (tileW - t.dp(16f)) * (if (compact) 9 else 5) / (if (compact) 10 else 8)
         val art = FrameLayout(act).apply {
+            /* a picture has square corners and the well it sits in does not */
+            clipToOutline = true
             background = GradientDrawable().apply {
                 setColor(t.panel2); cornerRadius = t.dpf(10f)
             }
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, t.dp(84f),
+                ViewGroup.LayoutParams.MATCH_PARENT, artH,
             )
         }
         if (item.folder) {
@@ -5122,17 +5300,15 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 quad.addView(
                     ImageView(act).apply {
                         layoutParams = GridLayout.LayoutParams().apply {
-                            width = t.dp(TILE_DP / 2) - t.dp(20f)
-                            height = t.dp(33f)
+                            width = (tileW - t.dp(16f) - t.dp(10f)) / 2 - t.dp(2f)
+                            height = (artH - t.dp(10f)) / 2 - t.dp(2f)
                             setMargins(t.dp(1f), t.dp(1f), t.dp(1f), t.dp(1f))
                         }
                         scaleType = ImageView.ScaleType.CENTER_CROP
                         background = GradientDrawable().apply {
                             setColor(t.panel3); cornerRadius = t.dpf(5f)
                         }
-                        item.thumbs.getOrNull(k)?.let { path ->
-                            decodeThumb(path)?.let { setImageBitmap(it) }
-                        }
+                        item.thumbs.getOrNull(k)?.let { path -> showThumb(this, path) }
                     },
                 )
             }
@@ -5144,9 +5320,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    item.thumbs.firstOrNull()?.let { path ->
-                        decodeThumb(path)?.let { setImageBitmap(it) }
-                    }
+                    item.thumbs.firstOrNull()?.let { path -> showThumb(this, path) }
                 },
             )
         }
@@ -5177,12 +5351,39 @@ class Chrome(private val act: Activity, val t: Tokens) {
         return tile
     }
 
-    /** A thumbnail is a convenience: one that will not decode simply is not shown. */
-    private fun decodeThumb(path: String): android.graphics.Bitmap? = try {
-        android.graphics.BitmapFactory.decodeFile(path)
-    } catch (e: Throwable) {
-        null
+    /**
+     * A thumbnail, from memory if it is there and from disk when it is not.
+     *
+     * Every tile is made again whenever anything on the shelf changes, picking
+     * one included, and each used to read and decode its picture on the UI
+     * thread while it did so. With a few dozen notes that is a stutter on
+     * every tap. A picture that will not decode simply is not shown.
+     */
+    private fun showThumb(into: ImageView, path: String) {
+        val key = path + "@" + java.io.File(path).lastModified()
+        into.tag = key
+        thumbs.get(key)?.let { into.setImageBitmap(it); return }
+        thumbReader.execute {
+            val bmp = runCatching {
+                android.graphics.BitmapFactory.decodeFile(
+                    path,
+                    android.graphics.BitmapFactory.Options().apply {
+                        inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+                    },
+                )
+            }.getOrNull() ?: return@execute
+            thumbs.put(key, bmp)
+            into.post { if (into.tag == key) into.setImageBitmap(bmp) }
+        }
     }
+
+    private val thumbs = object : android.util.LruCache<String, android.graphics.Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+    private val thumbReader = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Finished with: the thread that reads thumbnails goes with the screen. */
+    fun close() { thumbReader.shutdownNow() }
 
 
     // ---- asking for one line of text ---------------------------------------
@@ -5239,6 +5440,11 @@ class Chrome(private val act: Activity, val t: Tokens) {
             ).apply { topMargin = t.dp(8f) }
         }
         askCard.addView(askField)
+        askList = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        askCard.addView(askList)
 
         val row = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5247,12 +5453,11 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = t.dp(10f) }
         }
-        row.addView(
-            TextButton(act, t, filled = true, small = true).apply {
-                text = act.getString(R.string.cancel)
-                setOnClickListener { closeAsk() }
-            },
-        )
+        askNo = TextButton(act, t, filled = true, small = true).apply {
+            text = act.getString(R.string.cancel)
+            setOnClickListener { closeAsk() }
+        }
+        row.addView(askNo)
         askYes = TextButton(act, t, small = true).apply {
             text = act.getString(R.string.done)
             on = true
@@ -5299,6 +5504,9 @@ class Chrome(private val act: Activity, val t: Tokens) {
         askField.visibility = if (body == null) View.VISIBLE else View.GONE
         askYes.text = action
         askYes.danger = danger
+        askYes.visibility = View.VISIBLE
+        askNo.visibility = View.VISIBLE
+        askList.visibility = View.GONE
         scrim.visibility = View.VISIBLE
         askCard.visibility = View.VISIBLE
     }
@@ -5312,6 +5520,48 @@ class Chrome(private val act: Activity, val t: Tokens) {
      */
     fun askConfirm(title: String, body: String, action: String, onYes: () -> Unit) =
         showAsk(title, body, action, danger = true) { onYes() }
+
+    /** Pick one of a few. Each says what it is and what it is for. */
+    fun choose(title: String, options: List<Pair<String, String>>, onPick: (Int) -> Unit) {
+        showAsk(title, "", "", danger = false) {}
+        askBody.visibility = View.GONE
+        askYes.visibility = View.GONE
+        askList.visibility = View.VISIBLE
+        askList.removeAllViews()
+        for ((i, option) in options.withIndex()) {
+            val (name, what) = option
+            askList.addView(
+                LinearLayout(act).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = t.dp(52f)
+                    isClickable = true
+                    isFocusable = true
+                    background = GradientDrawable().apply {
+                        setColor(t.panel2); cornerRadius = t.dpf(12f)
+                    }
+                    setPadding(t.dp(12f), t.dp(8f), t.dp(12f), t.dp(8f))
+                    for ((words, size, ink) in listOf(
+                        Triple(name, 14f, t.ink), Triple(what, 12f, t.dim),
+                    )) addView(
+                        TextView(act).apply {
+                            text = words; textSize = size; setTextColor(ink)
+                        },
+                    )
+                    setOnClickListener { closeAsk(); onPick(i) }
+                    layoutParams = LinearLayout.LayoutParams(
+                        t.dp(280f), ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = t.dp(8f) }
+                },
+            )
+        }
+    }
+
+    /** Say something longer than a toast, with nothing to answer. */
+    fun tell(title: String, body: String) {
+        showAsk(title, body, act.getString(R.string.done), danger = false) {}
+        askNo.visibility = View.GONE
+    }
 
     /** Ask for one line, with [initial] already in the box and selected. */
     fun askText(title: String, initial: String, onDone: (String) -> Unit) {
@@ -5423,14 +5673,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
            selection to work on — that is what it is for */
         for ((m, b) in joyModes) b.on = m == joyMode
         joyTarget.text = joyLabel
-        /* the gizmo needs something to transform, and liquify owns the
-           selection while it is running */
-        joyPanel.visibility =
-            if ((selectionCount > 0 || guideSelected) && tool != Tool.LIQUIFY) {
-                View.VISIBLE
-            } else {
-                View.GONE
-            }
+        showJoy()
         liquifyPanel.visibility =
             if (tool == Tool.LIQUIFY && selectionCount > 0) View.VISIBLE else View.GONE
         /*

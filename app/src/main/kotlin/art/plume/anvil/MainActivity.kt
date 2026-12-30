@@ -1,6 +1,5 @@
 package art.plume.anvil
 
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.opengl.GLSurfaceView
@@ -519,6 +518,7 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
         main.removeCallbacksAndMessages(null)
         reader.shutdownNow()
         worker.shutdown()
+        chrome.close()
     }
 
     /**
@@ -975,9 +975,12 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
         if (!b.empty) {
             b.centre(camera.pivot)
             val halfFov = camera.fovFromFocal(camera.focal) * Math.PI / 360.0
-            camera.radius = clamp(
-                maxOf(b.radius(), 0.05) / Math.tan(halfFov) * 1.15, 1.0, 200.0,
-            )
+            /* whichever way the view is narrower. The lens is measured up and
+               down, and a phone held upright shows less than half that across:
+               fitted to the height alone, the sides of the drawing were off
+               both edges */
+            val fits = Math.tan(halfFov) * minOf(1.0, camera.aspect)
+            camera.radius = clamp(maxOf(b.radius(), 0.05) / fits * 1.15, 1.0, 200.0)
         } else {
             camera.pivot.set(0.0, 0.0, 0.0)
         }
@@ -4288,25 +4291,27 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
          * legitimate thing to want. The mesh formats are not: an OBJ with no
          * geometry in it is a file that will not open anywhere.
          */
-        val names = arrayOf(
-            getString(R.string.export_png), getString(R.string.export_obj),
-            getString(R.string.export_stl), getString(R.string.export_gltf),
-        )
-        AlertDialog.Builder(this)
-            .setTitle(R.string.export_)
-            .setItems(names) { _, which ->
-                if (which > 0 && sketch.strokes.none { sketch.visible(it) }) {
-                    toast(getString(R.string.nothing_to_export)); return@setItems
-                }
-                val (req, ext, mime) = when (which) {
-                    0 -> Triple(REQ_EXPORT_PNG, "png", "image/png")
-                    1 -> Triple(REQ_EXPORT_OBJ, "obj", "model/obj")
-                    2 -> Triple(REQ_EXPORT_STL, "stl", "model/stl")
-                    else -> Triple(REQ_EXPORT_GLTF, "gltf", "model/gltf+json")
-                }
-                launchPicker(createIntent(mime, fileStem(noteTitle()) + "." + ext), req)
+        chrome.setMenu(false)
+        chrome.choose(
+            getString(R.string.export_),
+            listOf(
+                getString(R.string.export_png) to getString(R.string.export_png_for),
+                getString(R.string.export_obj) to getString(R.string.export_obj_for),
+                getString(R.string.export_stl) to getString(R.string.export_stl_for),
+                getString(R.string.export_gltf) to getString(R.string.export_gltf_for),
+            ),
+        ) { which ->
+            if (which > 0 && sketch.strokes.none { sketch.visible(it) }) {
+                toast(getString(R.string.nothing_to_export)); return@choose
             }
-            .show()
+            val (req, ext, mime) = when (which) {
+                0 -> Triple(REQ_EXPORT_PNG, "png", "image/png")
+                1 -> Triple(REQ_EXPORT_OBJ, "obj", "model/obj")
+                2 -> Triple(REQ_EXPORT_STL, "stl", "model/stl")
+                else -> Triple(REQ_EXPORT_GLTF, "gltf", "model/gltf+json")
+            }
+            launchPicker(createIntent(mime, fileStem(noteTitle()) + "." + ext), req)
+        }
     }
 
     @Deprecated("Activity.onActivityResult")
@@ -4390,11 +4395,8 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
     /** What this is, which version, and what it does with what you draw: nothing. */
     private fun showAbout() {
         val v = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.about_title, getString(R.string.app_name), v))
-            .setMessage(R.string.about_body)
-            .setPositiveButton(R.string.done, null)
-            .show()
+        chrome.setMenu(false)
+        chrome.tell(getString(R.string.about_title, getString(R.string.app_name), v), getString(R.string.about_body))
     }
 
     private fun exportObj(uri: Uri) {
@@ -5194,6 +5196,7 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
         /* nothing half-made crosses from one note to the next */
         endTransientEditing()
         saveWorkNow(currentWorkId())
+        if (!chrome.galleryOpen()) photographBeforeLeaving()
         leaveDocument()
 
         val target = id ?: newWorkId()
@@ -5220,6 +5223,18 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
          * belongs at the first moment those are on screen.
          */
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_WALKED, false)) startWalk(0)
+    }
+
+    /**
+     * New and Open can be asked for from the canvas, with no Home in between
+     * to have taken the picture, and the note left that way sat on the shelf
+     * as a blank tile. The frame is drawn on another thread, so it can be
+     * waited for; not for long, because a missing picture is only that.
+     */
+    private fun photographBeforeLeaving() {
+        val done = java.util.concurrent.CountDownLatch(1)
+        writeThumbnail(currentWorkId()) { done.countDown() }
+        done.await(400, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /** A blank page, in the colour that goes with the chrome around it. */
@@ -5319,9 +5334,10 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
      * work with no thumbnail simply shows none; it is a convenience, and
      * blocking a page change on a frame would not be.
      */
-    private fun writeThumbnail(id: String) {
-        if (sketch.strokes.isEmpty()) return
+    private fun writeThumbnail(id: String, taken: () -> Unit = {}) {
+        if (sketch.strokes.isEmpty()) { taken(); return }
         renderer.requestSnapshot { bitmap ->
+            taken()
             if (bitmap == null) return@requestSnapshot
             io.execute {
                 runCatching {

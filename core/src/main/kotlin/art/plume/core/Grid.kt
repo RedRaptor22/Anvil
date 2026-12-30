@@ -78,6 +78,18 @@ object Grid {
     /**
      * The ground plane grid, on y = 0, with the two centre lines picked out in
      * the stronger colour.
+     *
+     * EACH LINE IS LAID A CELL AT A TIME. One segment forty metres long has an
+     * end behind you nearly everywhere you can stand, and what happens to it is
+     * then up to the driver's clipping. The software renderer on the emulator
+     * drops the whole line, and since that is every line near the drawing, what
+     * was left was a band of the far ones along the horizon. Short segments
+     * leave nothing to get wrong: the only ones that go are behind you.
+     *
+     * And it FADES towards its edge (GUESS: from two fifths of the way out),
+     * which the vertices are now close enough together to do. At full strength
+     * the far lines ran together into a dark smear just where the page should
+     * be quietest.
      */
     fun build(
         bg: Rgba,
@@ -88,7 +100,7 @@ object Grid {
         val (major, minor) = gridColors(bg)
         val half = extent / 2.0
         val step = extent / divisions
-        val lineCount = (divisions + 1) * 2
+        val lineCount = (divisions + 1) * divisions * 2
         val pos = FloatArray(lineCount * 2 * 3)
         val col = FloatArray(lineCount * 2 * 4)
         var p = 0
@@ -97,15 +109,21 @@ object Grid {
         fun vertex(x: Double, z: Double, k: Rgba) {
             pos[p++] = x.toFloat(); pos[p++] = 0f; pos[p++] = z.toFloat()
             col[c++] = k.r.toFloat(); col[c++] = k.g.toFloat()
-            col[c++] = k.b.toFloat(); col[c++] = opacity.toFloat()
+            col[c++] = k.b.toFloat()
+            val out = clamp((Math.hypot(x, z) / half - 0.4) / 0.6, 0.0, 1.0)
+            col[c++] = (opacity * (1.0 - out * out * (3.0 - 2.0 * out))).toFloat()
         }
 
         for (i in 0..divisions) {
             val d = -half + i * step
             // the centre line of each direction is the one through the origin
             val k = if (kotlin.math.abs(d) < step * 1e-6) major else minor
-            vertex(-half, d, k); vertex(half, d, k)
-            vertex(d, -half, k); vertex(d, half, k)
+            for (j in 0 until divisions) {
+                val from = -half + j * step
+                val to = from + step
+                vertex(from, d, k); vertex(to, d, k)
+                vertex(d, from, k); vertex(d, to, k)
+            }
         }
         return Lines(pos, col)
     }
@@ -122,8 +140,10 @@ object Grid {
      * and at 0.55 the red and blue washed into a mid-tone page.
      */
     fun axis(length: Double = Tune.AXIS_LENGTH, opacity: Double = 0.92): Lines {
-        val pos = FloatArray(3 * 2 * 3)
-        val col = FloatArray(3 * 2 * 4)
+        /* a metre at a time, for the reason [build] is */
+        val steps = Math.ceil(length * 2).toInt()
+        val pos = FloatArray(3 * steps * 2 * 3)
+        val col = FloatArray(3 * steps * 2 * 4)
         val dirs = arrayOf(
             Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0),
         )
@@ -131,7 +151,8 @@ object Grid {
         var c = 0
         for (i in 0..2) {
             val k = AXIS_COLORS[i]
-            for (s in intArrayOf(-1, 1)) {
+            for (j in 0 until steps) for (e in 0..1) {
+                val s = -1.0 + 2.0 * (j + e) / steps
                 pos[p++] = (dirs[i].x * length * s).toFloat()
                 pos[p++] = (dirs[i].y * length * s).toFloat()
                 pos[p++] = (dirs[i].z * length * s).toFloat()
