@@ -110,7 +110,7 @@ object Document {
     /** `#rrggbb`, which is how the web build writes a colour. */
     fun packColor(c: Rgba): String {
         fun ch(v: Double) = clamp(Math.round(v * 255).toInt(), 0, 255)
-        return "#%02x%02x%02x".format(ch(c.r), ch(c.g), ch(c.b))
+        return "#%02x%02x%02x".format(java.util.Locale.ROOT, ch(c.r), ch(c.g), ch(c.b))
     }
 
     fun unpackColor(s: String?, orElse: Rgba): Rgba {

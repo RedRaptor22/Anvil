@@ -63,7 +63,7 @@ class JsonString(val value: String) : JsonValue() {
                 '\b' -> sb.append("\\b")
                 '\u000C' -> sb.append("\\f")
                 else -> if (c < ' ') {
-                    sb.append("\\u").append(String.format("%04x", c.code))
+                    sb.append("\\u").append(String.format(java.util.Locale.ROOT, "%04x", c.code))
                 } else sb.append(c)
             }
         }

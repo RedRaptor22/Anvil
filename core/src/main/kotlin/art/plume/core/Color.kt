@@ -79,6 +79,6 @@ object ColorSpace {
 
     fun toHex(c: Rgba): String {
         fun ch(v: Double) = (clamp(v, 0.0, 1.0) * 255).toInt().coerceIn(0, 255)
-        return "%02X%02X%02X".format(ch(c.r), ch(c.g), ch(c.b))
+        return "%02X%02X%02X".format(java.util.Locale.ROOT, ch(c.r), ch(c.g), ch(c.b))
     }
 }

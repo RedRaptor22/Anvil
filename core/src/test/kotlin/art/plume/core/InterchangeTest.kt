@@ -85,10 +85,12 @@ class InterchangeTest {
         val back = assertNotNull(Import.parseOBJ(obj.obj), "our own OBJ did not parse")
         assertEquals(Export.triangleCount(parts), back.indices.size / 3)
 
-        val (loA, hiA) = bounds(parts[0].positions)
+        /* against the sketch, not the file: it goes out in millimetres and has
+           to come back the size it was drawn */
+        val (loA, hiA) = bounds(Export.collect(sketch, scale = 1.0)[0].positions)
         val (loB, hiB) = bounds(back.positions)
-        assertEquals(hiA.x - loA.x, hiB.x - loB.x, 0.01, "the width changed on the way out")
-        assertEquals(hiA.y - loA.y, hiB.y - loB.y, 0.01)
+        assertEquals(hiA.x - loA.x, hiB.x - loB.x, 1e-5, "the width changed on the way round")
+        assertEquals(hiA.y - loA.y, hiB.y - loB.y, 1e-5)
     }
 
     @Test
@@ -370,10 +372,99 @@ class InterchangeTest {
         val back = assertNotNull(Import.parseSTL(Export.stlBinary(parts)))
 
         assertEquals(Export.triangleCount(parts), back.indices.size / 3)
-        val (loA, hiA) = bounds(parts.flatMap { it.positions.toList() }.toFloatArray())
+        val world = Export.collect(sketch, scale = 1.0)
+        val (loA, hiA) = bounds(world.flatMap { it.positions.toList() }.toFloatArray())
         val (loB, hiB) = bounds(back.positions)
-        assertEquals(hiA.x - loA.x, hiB.x - loB.x, 0.01)
-        assertEquals(hiA.y - loA.y, hiB.y - loB.y, 0.01)
-        assertEquals(hiA.z - loA.z, hiB.z - loB.z, 0.01)
+        assertEquals(hiA.x - loA.x, hiB.x - loB.x, 1e-5)
+        assertEquals(hiA.y - loA.y, hiB.y - loB.y, 1e-5)
+        assertEquals(hiA.z - loA.z, hiB.z - loB.z, 1e-5)
+    }
+
+    @Test
+    fun `a file is the same file whatever language the phone is in`() {
+        val parts = Export.collect(sketchWith(ruler()))
+        val before = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.ROOT)
+            val plain = Export.objSource(parts).obj
+            for (tag in listOf("de-DE", "fr-FR", "ar-EG", "fa-IR")) {
+                java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
+                assertEquals(plain, Export.objSource(parts).obj, "the OBJ is different in $tag")
+            }
+        } finally {
+            java.util.Locale.setDefault(before)
+        }
+    }
+
+    @Test
+    fun `numbers are written the short way, and never lose a digit`() {
+        assertEquals("0", Export.fmt(0.0))
+        assertEquals("0", Export.fmt(-0.00001))
+        assertEquals("1", Export.fmt(1.0))
+        assertEquals("-1.5", Export.fmt(-1.5))
+        assertEquals("0.0001", Export.fmt(0.0001))
+        assertEquals("12.0305", Export.fmt(12.0305))
+        assertEquals("-0.25", Export.fmt(-0.25))
+        assertEquals("0", Export.fmt(Double.NaN))
+        assertEquals("1000000000000000000", Export.fmt(1e18))
+        // the long way round and the short way have to agree
+        val r = java.util.Random(7)
+        repeat(2000) {
+            val n = (r.nextDouble() - 0.5) * 4000
+            assertEquals(n, Export.fmt(n).toDouble(), 0.00005001)
+        }
+    }
+
+    @Test
+    fun `a face naming a vertex that is not there costs only itself`() {
+        val text = """
+            v 0 0 0
+            v 1 0 0
+            v 1 1 0
+            v 0 1 0
+            f 1 2 99
+            f 1 2 3
+            f 1 3 4
+        """.trimIndent()
+        val s = assertNotNull(Import.parseOBJ(text))
+        assertEquals(2, s.indices.size / 3)
+        // the faces after the bad one are the faces the file described
+        assertEquals(
+            listOf(0f, 0f, 0f, 1f, 0f, 0f, 1f, 1f, 0f), s.positions.take(9),
+            "the faces after the bad one were built from the wrong corners",
+        )
+    }
+
+    @Test
+    fun `a coordinate that is not a number is left out, not drawn on`() {
+        val text = """
+            v 0 0 0
+            v 1 0 0
+            v 1 1 0
+            v nan 1 0
+            v 1e99 1 0
+            f 1 2 3
+            f 1 3 4
+            f 1 3 5
+        """.trimIndent()
+        val s = assertNotNull(Import.parseOBJ(text))
+        assertEquals(1, s.indices.size / 3)
+        for (v in s.positions) assertTrue(v.isFinite())
+        assertNull(Import.parseOBJ("v nan 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3"))
+    }
+
+    @Test
+    fun `a model comes in at a size you can draw on`() {
+        fun side(n: Int) = assertNotNull(
+            Import.parseOBJ("v 0 0 0\nv $n 0 0\nv 0 $n 0\nf 1 2 3"),
+        ).let { bounds(it.positions).second.x }
+        assertEquals(2.0, side(2), 1e-6, "two metres is already a size")
+        assertEquals(0.12, side(120), 1e-6, "120 is a print in millimetres, not a tower")
+        assertEquals(1.0, side(5_000_000), 1e-6, "neither reading works, so it is fitted")
+        // and a file that says millimetres is believed even where 5 would pass
+        val said = assertNotNull(
+            Import.parseOBJ("# units: millimetres\nv 0 0 0\nv 5 0 0\nv 0 5 0\nf 1 2 3"),
+        )
+        assertEquals(0.005, bounds(said.positions).second.x, 1e-7)
     }
 }

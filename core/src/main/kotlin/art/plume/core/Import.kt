@@ -14,6 +14,43 @@ import java.nio.ByteOrder
 object Import {
 
     /**
+     * How big a thing may be, in metres, and still be believed.
+     *
+     * Neither OBJ nor STL says what its numbers are, so the size is the only
+     * evidence there is. Under 2 cm there is nothing to put a pen on; over
+     * 20 m and you are standing inside it.
+     */
+    private const val SMALLEST = 0.02
+    private const val LARGEST = 20.0
+
+    private val SPACE = Regex("\\s+")
+
+    /** What this app writes at the top of its own files, both of them. */
+    private val SAYS_MM = Regex("^\\s*#\\s*units?\\s*[:=]?\\s*(mm|millimet)", RegexOption.IGNORE_CASE)
+
+    /**
+     * What to multiply a file's numbers by to get world units.
+     *
+     * OBJ and STL are written in millimetres by nearly everything that prints
+     * or machines, this app included, and in metres by most things that
+     * render. Read as metres, a 40 mm figure is forty metres tall, and it used
+     * to come in that way: a model exported from here and brought back filled
+     * the sky.
+     *
+     * A file that says is believed. One that does not is taken as it stands if
+     * that is a size a person could draw on, as millimetres if THAT is, and
+     * otherwise made one metre across, because arriving at the wrong size is
+     * better than not being findable at all.
+     */
+    fun unitScale(largest: Double, saysMm: Boolean): Double = when {
+        !(largest > 0.0) || !largest.isFinite() -> 1.0
+        saysMm -> MM
+        largest in SMALLEST..LARGEST -> 1.0
+        largest * MM in SMALLEST..LARGEST -> MM
+        else -> 1.0 / largest
+    }
+
+    /**
      * Wavefront OBJ.
      *
      * Face references come in four shapes — `v`, `v/vt`, `v//vn`, `v/vt/vn` —
@@ -27,11 +64,17 @@ object Import {
         val pos = ArrayList<Float>()
         val nor = ArrayList<Float>()
 
-        fun emit(ref: String): Boolean {
+        var saysMm = false
+
+        /** The vertex a reference names, or -1 for one the file never gave. */
+        fun vertexOf(ref: String): Int {
+            val n = ref.substringBefore('/').toIntOrNull() ?: return -1
+            val vi = if (n < 0) v.size / 3 + n else n - 1
+            return if (vi in 0 until v.size / 3) vi else -1
+        }
+
+        fun emit(ref: String, vi: Int) {
             val parts = ref.split('/')
-            var vi = parts[0].toIntOrNull() ?: return false
-            vi = if (vi < 0) v.size / 3 + vi else vi - 1
-            if (vi < 0 || vi * 3 + 2 >= v.size) return false
             pos.add(v[vi * 3]); pos.add(v[vi * 3 + 1]); pos.add(v[vi * 3 + 2])
 
             val ni = if (parts.size > 2) parts[2].toIntOrNull() else null
@@ -39,22 +82,36 @@ object Import {
                 val k = if (ni < 0) vn.size / 3 + ni else ni - 1
                 if (k >= 0 && k * 3 + 2 < vn.size) {
                     nor.add(vn[k * 3]); nor.add(vn[k * 3 + 1]); nor.add(vn[k * 3 + 2])
-                    return true
+                    return
                 }
             }
             nor.add(0f); nor.add(0f); nor.add(0f)     // filled in below
-            return true
+        }
+
+        /*
+         * ALL THREE CORNERS, OR NONE.
+         *
+         * Each corner used to be written as it was read, and one that named a
+         * vertex the file does not have was skipped on its own. Every triangle
+         * after it was then built from the wrong three points, so one bad face
+         * near the top of a file turned the whole model into shards.
+         */
+        fun triangle(a: String, b: String, c: String) {
+            val ia = vertexOf(a); val ib = vertexOf(b); val ic = vertexOf(c)
+            if (ia < 0 || ib < 0 || ic < 0) return
+            emit(a, ia); emit(b, ib); emit(c, ic)
         }
 
         for (raw in text.lineSequence()) {
             val ln = raw.trim()
-            if (ln.isEmpty() || ln[0] == '#') continue
-            val t = ln.split(Regex("\\s+"))
+            if (ln.isEmpty()) continue
+            if (ln[0] == '#') { if (SAYS_MM.containsMatchIn(ln)) saysMm = true; continue }
+            val t = ln.split(SPACE)
             when (t[0]) {
                 "v" -> if (t.size >= 4) {
-                    v.add(t[1].toFloatOrNull() ?: 0f)
-                    v.add(t[2].toFloatOrNull() ?: 0f)
-                    v.add(t[3].toFloatOrNull() ?: 0f)
+                    v.add(t[1].toFloatOrNull() ?: Float.NaN)
+                    v.add(t[2].toFloatOrNull() ?: Float.NaN)
+                    v.add(t[3].toFloatOrNull() ?: Float.NaN)
                 }
                 "vn" -> if (t.size >= 4) {
                     vn.add(t[1].toFloatOrNull() ?: 0f)
@@ -63,12 +120,12 @@ object Import {
                 }
                 // a triangle fan over the polygon, so quads and n-gons load
                 "f" -> for (k in 2 until t.size - 1) {
-                    emit(t[1]); emit(t[k]); emit(t[k + 1])
+                    triangle(t[1], t[k], t[k + 1])
                 }
             }
         }
         if (pos.isEmpty()) return null
-        return build(pos.toFloatArray(), nor.toFloatArray())
+        return build(pos.toFloatArray(), nor.toFloatArray(), saysMm)
     }
 
     /**
@@ -105,7 +162,8 @@ object Import {
             }
             b.short                                  // attribute byte count
         }
-        return build(pos, nor)
+        val head = String(buf, 0, 80, Charsets.US_ASCII)
+        return build(pos, nor, saysMm = "millimet" in head.lowercase())
     }
 
     private fun parseAsciiSTL(text: String): GuideSurface? {
@@ -121,9 +179,9 @@ object Import {
             var count = 0
             for (vm in vertex.findAll(m.groupValues[4])) {
                 if (count >= 3) break
-                pos.add(vm.groupValues[1].toFloatOrNull() ?: 0f)
-                pos.add(vm.groupValues[2].toFloatOrNull() ?: 0f)
-                pos.add(vm.groupValues[3].toFloatOrNull() ?: 0f)
+                pos.add(vm.groupValues[1].toFloatOrNull() ?: Float.NaN)
+                pos.add(vm.groupValues[2].toFloatOrNull() ?: Float.NaN)
+                pos.add(vm.groupValues[3].toFloatOrNull() ?: Float.NaN)
                 nor.add(nx); nor.add(ny); nor.add(nz)
                 count++
             }
@@ -134,7 +192,42 @@ object Import {
             }
         }
         if (pos.isEmpty()) return null
-        return build(pos.toFloatArray(), nor.toFloatArray())
+        return build(pos.toFloatArray(), nor.toFloatArray(), saysMm = false)
+    }
+
+    /**
+     * Only the triangles that are somewhere.
+     *
+     * A coordinate that is not a number has no place on screen, and one of
+     * them poisons the bounds of everything it is grouped with: the nearest
+     * point on such a mesh is NaN, and then so is the curve drawn on it.
+     */
+    private fun finite(pos: FloatArray, nor: FloatArray): Pair<FloatArray, FloatArray> {
+        var w = 0
+        var t = 0
+        while (t + 8 < pos.size) {
+            if ((t until t + 9).all { pos[it].isFinite() }) {
+                for (k in 0 until 9) {
+                    pos[w + k] = pos[t + k]
+                    nor[w + k] = if (nor[t + k].isFinite()) nor[t + k] else 0f
+                }
+                w += 9
+            }
+            t += 9
+        }
+        return if (w == pos.size) pos to nor else pos.copyOf(w) to nor.copyOf(w)
+    }
+
+    /** The longest side of the box around them. */
+    private fun largestSide(pos: FloatArray): Double {
+        var side = 0.0
+        for (axis in 0..2) {
+            var lo = Float.POSITIVE_INFINITY; var hi = Float.NEGATIVE_INFINITY
+            var i = axis
+            while (i < pos.size) { lo = minOf(lo, pos[i]); hi = maxOf(hi, pos[i]); i += 3 }
+            side = maxOf(side, hi.toDouble() - lo.toDouble())
+        }
+        return side
     }
 
     /**
@@ -142,11 +235,13 @@ object Import {
      * file did not give — an OBJ without `vn` is common and would otherwise
      * light as a flat black shape.
      */
-    private fun build(pos: FloatArray, nor: FloatArray): GuideSurface? {
+    private fun build(rawPos: FloatArray, rawNor: FloatArray, saysMm: Boolean): GuideSurface? {
+        val (pos, normals) = finite(rawPos, rawNor)
         val count = pos.size / 3
         if (count < 3) return null
+        val scale = unitScale(largestSide(pos), saysMm)
+        if (scale != 1.0) for (i in pos.indices) pos[i] = (pos[i] * scale).toFloat()
         val indices = IntArray(count) { it }
-        val normals = nor.copyOf(pos.size)
 
         var t = 0
         while (t + 2 < count) {

@@ -37,12 +37,39 @@ object Export {
      * Four decimals of a millimetre is 100 nanometres — far below the
      * quantisation the document format itself uses — and trimming the zeros
      * roughly halves an ASCII export.
+     *
+     * A FILE FORMAT HAS NO LOCALE. This asked `String.format` for the number,
+     * which answers in the phone's own language: on a German or a French one
+     * that is `1,2345`, and an OBJ full of those opens nowhere. The digits are
+     * written by hand now, which is also several times faster, and a model is
+     * nothing but numbers. Only one too big to be scaled into a Long still goes
+     * the long way round, with the locale named.
      */
     fun fmt(n: Double, prec: Int = 4): String {
         if (!n.isFinite()) return "0"
-        var s = String.format("%.${prec}f", n)
-        if (s.contains('.')) s = s.trimEnd('0').trimEnd('.')
-        return if (s == "-0" || s.isEmpty()) "0" else s
+        var pow = 1L
+        repeat(prec) { pow *= 10 }
+        val big = kotlin.math.abs(n) * pow
+        if (big >= 9e15) {
+            val s = String.format(java.util.Locale.ROOT, "%.${prec}f", n)
+            return if (s.contains('.')) s.trimEnd('0').trimEnd('.') else s
+        }
+        val scaled = Math.round(big)
+        if (scaled == 0L) return "0"
+        val sb = StringBuilder(16)
+        if (n < 0) sb.append('-')
+        sb.append(scaled / pow)
+        var frac = scaled % pow
+        if (frac != 0L) {
+            sb.append('.')
+            var place = pow / 10
+            while (frac != 0L) {
+                sb.append('0' + (frac / place).toInt())
+                frac %= place
+                place /= 10
+            }
+        }
+        return sb.toString()
     }
 
     /** Normals are unit vectors, so they get another decimal. */
@@ -57,7 +84,7 @@ object Export {
 
     fun hex(c: Rgba): String {
         fun ch(v: Double) = clamp(Math.round(v * 255).toInt(), 0, 255)
-        return "%02x%02x%02x".format(ch(c.r), ch(c.g), ch(c.b))
+        return "%02x%02x%02x".format(java.util.Locale.ROOT, ch(c.r), ch(c.g), ch(c.b))
     }
 
     /**
