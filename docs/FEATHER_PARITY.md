@@ -337,6 +337,25 @@ against them it would stipple, and a polygon offset does not apply to lines in
 ES. A loft or a primitive has no drawn profile and so has no line, which
 agrees with `bendMesh`: it has no such mark to aim at.
 
+## Where Android is not an iPad
+
+Four things follow Android and not Feather, because the person's thumb already
+knows what they do.
+
+- **Back** puts away whatever is on top, one thing at a time: a card, a sheet, a
+  mode, a selection, and then the drawing, which goes to Home. From Home it
+  leaves the app. It never undoes; undo has a button and a gesture, and a swipe
+  from the edge that silently took a stroke away was one nobody would connect
+  with the stroke.
+- **New** and **Open** make a note. Both used to replace what was on the canvas,
+  which is what a desktop program does with a document; here the canvas already
+  is a saved note, and it was being written over.
+- **An imported model comes in at its own size** where the file says what its
+  units are, or where its size leaves no doubt. OBJ and STL do not have to say.
+  One that could be anything is fitted to a metre, as before.
+- **A phone on its side** keeps the phone layout. The web build asks only how wide
+  the page is, and the rails need the height as well.
+
 ## Known and not done
 
 - **The eyedropper only samples the active group.** "The curve you want to

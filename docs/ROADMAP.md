@@ -287,7 +287,7 @@ the way `UI.applyMode` does.*
 - [x] Bend, Loft, Primitives and hold-to-shape, all reachable
 - [x] Tooltips on stylus hover and long press; the keyboard map; the numeric
       keypad; the input readout; the save state; the symmetry fold indicator
-- [ ] Stylus hover preview of the actual nib
+- [x] Stylus hover preview of the actual nib
 - [ ] Palm rejection settings beyond "a pen outranks a finger"
 
 **Done when:** someone who has never seen the web build can draw on a guide
@@ -445,14 +445,25 @@ constant copied exactly is still wrong if its unit is not.
 
 *Play Store, and the things that only matter once real people install it.*
 
-- [ ] Release signing and a keystore you cannot lose
+What to do for a release, and what only the owner can do, is in
+[RELEASE.md](RELEASE.md).
+
+- [x] Release signing: CI builds the bundle with the real key and checks the
+      certificate, or leaves it unsigned and says so
+- [x] Target SDK 36, with Back, backup and edge-to-edge as it wants them
+- [x] 16 KB pages: nothing to do, there is no native code in the app
+- [x] Icon, listing, feature graphic and privacy policy, in `store/`
+- [x] The release build is minified, linted, and runs
+- [ ] A copy of the key somewhere safe
 - [ ] Confirm the `applicationId` — **permanent** once published
-- [ ] Play Console listing, screenshots, privacy policy
+- [ ] The contact in the privacy policy, and a public address for it
 - [ ] Internal testing track — the closest thing to the Pages URL
-- [ ] Crash and ANR reporting
 - [ ] Performance on mid-range hardware, not just flagships
 - [ ] Memory ceiling: a big sketch on a 4 GB phone
-- [ ] Target SDK and 16 KB page-size compliance
+
+Crash and ANR reports come from Android vitals in the Play Console, for people
+who share them, with nothing in the app. Anything more would need the internet,
+and not having it is a promise the listing makes.
 
 **Done when:** it is on the Play Store and a stranger's phone renders what
 yours does.

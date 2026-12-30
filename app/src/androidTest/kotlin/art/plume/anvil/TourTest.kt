@@ -106,7 +106,12 @@ class TourTest {
             step("03-canvas-empty") { a, _ -> call(a, "endWalk") }
             step("04-drawing") { a, _ -> paint(a, 0) }
             step("05-guide") { a, _ -> guide(a) }
-            step("06-settings") { a, c -> call(a, "closeActiveGuide"); c.onAction(Action.MENU) }
+            step("05b-primitive") { _, c -> c.onTool(Tool.PRIM); c.setTool(Tool.PRIM) }
+            step("05c-eraser") { _, c -> c.onStageCancel(); c.onTool(Tool.ERASE); c.setTool(Tool.ERASE) }
+            step("05d-liquify") { _, c ->
+                c.onSelectAll(); c.onTool(Tool.LIQUIFY); c.setTool(Tool.LIQUIFY)
+            }
+            step("06-settings") { a, c -> c.onLiquifyClose(); call(a, "deselectAll"); c.onTool(Tool.DRAW); c.setTool(Tool.DRAW); if (grab<GuideScene>(a, "guides").active != null) call(a, "closeActiveGuide"); c.onAction(Action.MENU) }
             step("07-stage") { _, c -> c.setMenu(false); c.toggleStage() }
             step("08-stage-scene") { _, c -> grab<Tabs>(c, "stageTabs").let { t -> t.getChildAt(2).performClick() } }
             if (compact) {

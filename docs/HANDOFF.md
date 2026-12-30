@@ -7,7 +7,6 @@ what was just built, what is known to be missing, and the working rules that
 were learned the hard way.
 
 - **Repo:** `RedRaptor22/Anvil`
-- **Branch (develop and push here, nothing else):** `claude/markdown-files-review-2ip6at`
 - **Do not open a pull request unless explicitly asked.**
 - **Reference documentation:** <https://support.feather.art/docs> — reachable
   with `curl` from the session container. `WebFetch` may report it blocked;
@@ -25,14 +24,16 @@ Two Gradle modules, and the split is load-bearing:
 | `core/` | All maths and model: geometry, camera, guides, strokes, selection, transforms, document format, library model | **Pure Kotlin. Zero `android.*` imports.** Fully unit-tested on the JVM. |
 | `app/` | Android only: five files — `MainActivity.kt`, `Chrome.kt` (all UI), `SketchRenderer.kt` (OpenGL ES 3.0), `Gestures.kt`, `Ui.kt` (custom views) | No business logic. Raises callbacks, renders pushed state. |
 
-The reason for the split is the build environment: **there is no Android SDK in
-the session container** (Google Maven is proxy-blocked), so `:app` can only be
-compiled by CI. Anything testable therefore belongs in `core/`.
+Anything that can be tested without Android belongs in `core/`. The split began
+because there was no Android SDK in the session container; there can be one now
+(see "Running the app in a session container"), and the split is still worth
+keeping for what it does to the tests.
 
 ### Commands
 
 ```bash
-./gradlew :core:test -PcoreOnly     # 415 JVM tests. Always run these.
+./gradlew :core:test -PcoreOnly     # the maths. Always run these.
+./gradlew :app:testDebugUnitTest    # the app itself, on Robolectric. With an SDK.
 ./tools/appcheck.sh                 # type-checks :app locally. Always run this.
 python3 tools/initorder.py          # construction-order check. Always run this.
 ```
@@ -41,9 +42,11 @@ python3 tools/initorder.py          # construction-order check. Always run this.
   from Maven Central plus the real `core` jar. It is the only local type-check
   for the Android half. It has no `aapt`, so resources and the manifest are
   unchecked — a bad `strings.xml` still only fails in CI.
-- CI (`.github/workflows/android.yml`) runs the core tests, `initorder.py`, and
-  builds a debug APK attached to the run as an artifact. **CI proves the code
-  compiles. It never launches the app.**
+- CI (`.github/workflows/android.yml`) runs all of that, builds the debug and
+  the release, runs lint, and drives the app on an emulator. The pictures it
+  takes are in the `anvil-screenshots` artifact. **Look at them.** A phone's
+  first drawing opened with the Stage over it and no way to reach a tool, every
+  test was green, and one glance found it.
 
 ---
 
@@ -224,8 +227,8 @@ cannot be re-derived from the same line.
   validated (restoring `init` to its old position reported all 22 null fields).
 - **Commit messages are prose**, explaining *why* and what was rejected — not
   bullet lists of what changed.
-- **CI green ≠ it works.** The APK job compiles; nothing launches the app.
-  Every behavioural claim needs the device. Ask for a screenshot or, on a
+- **CI green ≠ it works.** Every behavioural claim needs the pictures or the
+  device. Ask for a screenshot or, on a
   crash, a `logcat` stack trace — guessing from the code has been expensive.
 - **Do not narrow, widen or transform the request.** Two of this session's
   worst bugs came from implementing a stricter rule than the documentation
@@ -272,7 +275,8 @@ never quote its times as the app's.
   *what* a control does but not the order people work in — which is exactly the
   gap that caused the guide-tool mistake.
 - Video cannot be watched directly; screenshots and extracted frames only.
-- PyPI is reachable. Google Maven is not.
+- PyPI and Google Maven are reachable. Maven Central may answer 429; Google's
+  mirror of it, `maven-central.storage-download.googleapis.com/maven2/`, does not.
 
 ### Commit conventions
 Commit messages end with:

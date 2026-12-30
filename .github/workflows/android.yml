@@ -36,7 +36,7 @@ jobs:
       - run: python3 tools/initorder.py
 
   apk:
-    name: Debug APK
+    name: Debug and release builds
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +71,22 @@ jobs:
           name: ${{ steps.apk.outputs.name }}
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      # What goes to Play, and what a crash report from it has to be read
+      # with. mapping.txt belongs to this build and no other.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.release }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-release.html
+          if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
   # THE JOB THAT LOOKS AT THE APP.
@@ -162,6 +178,8 @@ jobs:
             # ONE LINE: this action feeds the script to `sh -c` a line at a
             # time, so a loop written over four of them is four broken commands
             for f in $(adb shell run-as art.plume.anvil ls files/shots | tr -d '\r'); do adb exec-out run-as art.plume.anvil cat "files/shots/$f" > "shots/$f"; done
+            # and the tour of every screen, the same way
+            for f in $(adb shell run-as art.plume.anvil ls files/tour | tr -d '\r'); do adb exec-out run-as art.plume.anvil cat "files/tour/$f" > "shots/tour-$f"; done
             ls -la shots
             # AND AGAIN, WITH WORK ALREADY SAVED.
             # The first launch is a fresh install with an empty shelf. The

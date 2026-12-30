@@ -149,4 +149,112 @@ class LayoutTest {
         chrome.applyMode()
         org.junit.Assert.assertEquals(before, (0 until rail.childCount).map { rail.getChildAt(it) })
     }
+
+    /** Everything you can press that is on show, with what is around it. */
+    private fun pressable(v: View, into: MutableList<View> = ArrayList()): List<View> {
+        if (v.visibility != View.VISIBLE) return into
+        if (v.hasOnClickListeners() || (v.isClickable && v !is android.view.ViewGroup)) into.add(v)
+        /* what scrolls may be out of sight and still be reachable */
+        val scrolls = v is android.widget.ScrollView || v is android.widget.HorizontalScrollView
+        if (v is android.view.ViewGroup && !scrolls) {
+            for (i in 0 until v.childCount) pressable(v.getChildAt(i), into)
+        }
+        return into
+    }
+
+    /** All of them at once: one screen usually has one cause and several states. */
+    private val cutOff = ArrayList<String>()
+
+    private fun nothingLost(chrome: Chrome, state: String, sheet: Boolean = false) {
+        lay(chrome); lay(chrome)
+        val root = f<View>(chrome, "root")
+        val lost = pressable(f(chrome, "canvasLayer")).filter {
+            val shown = Rect()
+            val whole = it.width > 0 && it.height > 0 &&
+                it.getGlobalVisibleRect(shown) && shown.width() == it.width && shown.height() == it.height
+            !whole
+        }.map {
+            val said = (it as? android.widget.TextView)?.text ?: it.contentDescription ?: it.javaClass.simpleName
+            "$said ${rectOf(it)}"
+        }
+        /* it has a name, for whoever is having the screen read to them */
+        for (v in pressable(f(chrome, "canvasLayer"))) {
+            var words = false
+            fun look(w: View) {
+                if (!w.contentDescription.isNullOrEmpty()) words = true
+                if (w is android.widget.TextView && !w.text.isNullOrEmpty()) words = true
+                if (w is android.view.ViewGroup) for (i in 0 until w.childCount) look(w.getChildAt(i))
+            }
+            look(v)
+            if (v.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO) continue
+            if (!words) cutOff.add("$state: ${v.javaClass.simpleName} at ${rectOf(v)} has no name")
+        }
+        /* and nothing lies on top of it. An open sheet is meant to. */
+        val layer = f<android.view.ViewGroup>(chrome, "canvasLayer")
+        val panels = (0 until layer.childCount).map { layer.getChildAt(it) }
+            .filter { it.visibility == View.VISIBLE && pressable(it).isNotEmpty() }
+        if (!sheet) for (mine in panels) for (v in pressable(mine)) {
+            val r = rectOf(v)
+            for (other in panels) if (other !== mine && rectOf(other).contains(r.centerX(), r.centerY())) {
+                val over = other.z > mine.z || (other.z == mine.z && panels.indexOf(other) > panels.indexOf(mine))
+                if (over) cutOff.add("$state: ${v.contentDescription ?: (v as? android.widget.TextView)?.text} is under a panel at ${rectOf(other)}")
+            }
+        }
+        if (lost.isNotEmpty()) cutOff.add("$state, on ${root.width}x${root.height}: $lost")
+    }
+
+    /**
+     * A BUTTON OFF THE EDGE OF THE SCREEN IS A BUTTON THAT IS NOT THERE.
+     *
+     * On a phone the guide bar ran off its right side, taking the way to close
+     * a guide with it, and Done and Cancel for a primitive. So: every state
+     * that puts controls up, at every shape of screen, and nothing cut off.
+     */
+    private fun walkTheStates(q: String) {
+        val (act, chrome) = phone(q)
+        fun call(name: String) = act.javaClass.getDeclaredMethod(name).also { it.isAccessible = true }.invoke(act)
+        call("endWalk")
+        nothingLost(chrome, "an empty page")
+        chrome.onTool(Tool.PRIM); chrome.setTool(Tool.PRIM)
+        nothingLost(chrome, "a primitive being staged")
+        chrome.onStageDone()
+        nothingLost(chrome, "a guide to draw on")
+        for (tool in listOf(Tool.ERASE, Tool.VACUUM, Tool.LASSO, Tool.SMOOTH, Tool.FILL)) {
+            chrome.onTool(tool); chrome.setTool(tool)
+            nothingLost(chrome, "$tool in hand")
+        }
+        val sketch = f<art.plume.core.Sketch>(act, "sketch")
+        repeat(3) { k ->
+            val s = art.plume.core.Stroke()
+            s.group = sketch.ensureGroup().id
+            for (j in 0..20) s.pts.add(art.plume.core.StrokePoint(art.plume.core.Vec3(j * 0.05, k * 0.1, 0.0)))
+            sketch.add(s)
+        }
+        chrome.onTool(Tool.SELECT); chrome.setTool(Tool.SELECT)
+        chrome.onSelectAll()
+        nothingLost(chrome, "a selection")
+        chrome.onTool(Tool.LIQUIFY); chrome.setTool(Tool.LIQUIFY)
+        nothingLost(chrome, "liquify")
+        chrome.onTool(Tool.DRAW); chrome.setTool(Tool.DRAW)
+        for (name in listOf("toolPill", "brushRail", "stagePanel")) {
+            chrome.toggleSheet(f(chrome, name))
+            nothingLost(chrome, "$name open", sheet = true)
+            if (f<View>(chrome, name).visibility == View.VISIBLE) chrome.toggleSheet(f(chrome, name))
+        }
+        chrome.setMirrorState()
+        nothingLost(chrome, "the mirror on")
+        assertTrue(cutOff.joinToString("\n", "$q\n"), cutOff.isEmpty())
+    }
+
+    private fun Chrome.setMirrorState() {
+        onAction(Action.MIRROR)
+    }
+
+    @Test fun `nothing is cut off on a phone`() = walkTheStates("w411dp-h891dp-xhdpi")
+
+    @Test fun `nothing is cut off on a small phone`() = walkTheStates("w360dp-h640dp-xhdpi")
+
+    @Test fun `nothing is cut off on a phone on its side`() = walkTheStates("w800dp-h360dp-xhdpi")
+
+    @Test fun `nothing is cut off on a tablet`() = walkTheStates("w1280dp-h800dp-xhdpi")
 }

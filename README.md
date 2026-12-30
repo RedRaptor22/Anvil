@@ -4,10 +4,11 @@ The Android build of [Plume](https://github.com/RedRaptor22/Pl), a 3D
 sketchbook. Kotlin and OpenGL ES 3.0 — no WebView, no web view wrapped in a
 shell.
 
-**Status: a verified foundation, not a finished app.** The drawing engine is
-ported and under test; the guide system and the interface are not. See
-[What actually works](#what-actually-works) before you judge it, and
-[docs/PORTING.md](docs/PORTING.md) for how it maps onto the web build.
+**Status: 1.0, ready to be put in front of people.** The whole of Plume is here,
+on phones and tablets, with a home screen, files, import and export. What it
+still lacks is under [Not yet](#not-yet), and what stands between this and the
+Play Store is in [docs/RELEASE.md](docs/RELEASE.md).
+[docs/PORTING.md](docs/PORTING.md) says how it maps onto the web build.
 
 ---
 
@@ -27,7 +28,7 @@ someone's phone drawing differently.
 |---|---|---|
 | language | ES5 JavaScript | Kotlin |
 | renderer | Three.js r128 (WebGL) | OpenGL ES 3.0, direct |
-| tests | 584 in-browser checks | 200 JVM unit tests |
+| tests | 584 in-browser checks | JVM tests of the maths and of the app, and an emulator |
 | ships as | a URL | an APK |
 
 ## Modules
@@ -53,8 +54,7 @@ again — so it is the part that is testable without a device or an emulator.
 ./gradlew :core:test
 ```
 
-This is what CI should run. It does not need the Android SDK, and it is how the
-port is verified.
+It does not need the Android SDK, and it is how the port is verified.
 
 **The app — needs the Android SDK:**
 
@@ -64,12 +64,20 @@ echo "sdk.dir=/path/to/Android/sdk" > local.properties
 # app/build/outputs/apk/debug/app-debug.apk
 ```
 
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+starts the real activity under Robolectric, with no device: it draws, saves,
+opens, deletes, turns the phone round, and checks at four sizes of screen that no
+button is cut off, covered, or nameless.
+
 `settings.gradle.kts` only includes `:app` when it finds `local.properties` or
 `ANDROID_HOME`, so the first command keeps working on a machine with no SDK.
 
 ## What actually works
 
-Verified by `./gradlew :core:test` — 200 tests, all passing:
+Verified by `./gradlew :core:test`:
 
 - **Rotation-minimising frames** by double reflection (Wang et al. 2008), the
   same algorithm as the web build. Orthonormal along a helix to 1e-9, finite and
@@ -152,16 +160,12 @@ Three bugs turned up while porting this, all of which the tests now pin:
   and the rings spanned the entire stroke — the compute stayed cheap while the
   upload quietly went back to being the length of the stroke.
 
-**Runs on a device.** The APK has been installed and used: it draws, orbits and
-undoes on real hardware. Everything in `app/` had only ever been compiled before
-that, so this is the check that mattered most and it has now been made.
-
-It is still worth being exact about what the tests do and do not cover. `core`
-decides *where a point goes*; `app/` decides *whether anything appears on
-screen*. A JVM test proves the first to 1e-9 and says nothing at all about the
-second — a mistyped uniform, a buffer bound to the wrong target or a shader
-that fails on one vendor's driver would pass every test here and still show a
-blank screen. `app/` is checked by running it, which is why that run matters.
+It is worth being exact about what the tests do and do not cover. `core` decides
+*where a point goes*; `app/` decides *whether anything appears on screen*. A JVM
+test proves the first to 1e-9 and says nothing about the second. So CI also runs
+the app on an emulator and photographs every screen (`TourTest`, `DriveTest`),
+and the pictures are an artifact of every build. What none of it has is a real
+stylus or a real GPU.
 
 ## Installing it on a phone
 
@@ -175,50 +179,29 @@ There is nothing to build. Every push produces an APK:
    installs from this source; that is expected for an app not from the Play
    Store.
 
-**What you will see:** a pale screen with a ground grid, and a control bar along
-the bottom. Drag one finger or a stylus to draw; two fingers orbit, pinch and
-twist, and three fingers pan. The bar carries brush size, seven ink colours,
-undo, redo, clear, and a mode button cycling Draw / Guide / Flat guide.
+**What you will see:** a shelf for your drawings, empty the first time, with a
+button to start one. On an empty page the first stroke becomes a **guide**: a
+translucent, grid-lined surface extruded away from you along the view. Turn it,
+and you are looking at a sheet you can draw on; the pen then paints onto that
+surface. A walkthrough goes through it the first time, and Help brings it back.
 
-On an empty page the first stroke becomes a **guide** — a translucent,
-grid-lined surface extruded away from you along the view. Orbit, and you are
-looking at a sheet you can draw on; the pen then paints onto that surface
-rather than onto the screen plane, clamping back to the nearest point if you
-run off the edge.
-
-The interface is Plume's, ported: the tool pill, the brush rail with its
-collapse tab, the context bar, the Scene, Curves and Import panels, the colour
-wheel, the transform gizmo and the liquify strip — on a screen under 720dp
-they become bottom sheets over a dock, which is what the web build does at the
-same width. Every gesture undoes in one step, and the sketch autosaves — close
-the app and it comes back.
+A stylus draws and fingers move the view. With no stylus one finger draws, two
+turn, zoom and pan. On a phone the tools are sheets over a bar along the bottom.
+Everything is saved as you draw.
 
 Artifacts expire after 90 days.
 
-## Not yet ported
+## Not yet
 
-Roughly in the order they matter:
+1. **A photo to trace over.** OBJ and STL import and become guides; a picture does
+   not.
+2. **The 3D gizmo in the scene.** Moving, turning and resizing are on a joystick
+   beside the canvas, not on handles around the thing itself.
+3. **A sketch carried between this and the web build.** The format is written to
+   match and the tests round-trip it, but nobody has yet taken a file across.
+4. **Palm rejection you can adjust**, beyond "a pen outranks a finger".
 
-1. **Opening an Anvil file in the browser, and a Pl file on the phone.** The
-   format is written to match and the tests round-trip it, but nothing has yet
-   carried a sketch between the two builds. That is the check the whole format
-   exists for, and it is still the largest unverified claim in the project.
-2. **Running any of it.** There is no GPU here and CI compiles the APK rather
-   than launching it, so no frame of the lighting, the shadow, the post pass
-   or the whole interface has ever been rendered. The maths under all of it is
-   tested on a JVM; the pixels are not.
-3. **Image references** — an imported photo to trace over. OBJ and STL already
-   import and become guides; a photo needs a texture sampler the guide shader
-   does not have.
-4. **A stylus hover preview of the actual nib**, and palm rejection beyond
-   "a pen outranks a finger".
-
-Everything else in Plume is ported: the tools, the guides, the document
-format, the exporters, the lighting and post pass, and the whole interface —
-both of its layouts, its 43 icons, its keyboard map, its tooltips and its
-walkthrough.
-
-[docs/ROADMAP.md](docs/ROADMAP.md) orders all of it into eight phases.
+[docs/ROADMAP.md](docs/ROADMAP.md) has the whole of it in phases.
 
 ## Licence
 

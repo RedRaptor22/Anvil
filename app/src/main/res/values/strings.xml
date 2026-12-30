@@ -160,6 +160,15 @@
 
     <!-- the liquify strip -->
     <string name="liquify">Liquify</string>
+    <string name="lq_push">Push curves along with the pen</string>
+    <string name="lq_pinch">Pull curves in towards the pen</string>
+    <string name="lq_comb">Comb curves the way the pen goes</string>
+    <string name="tip_selection_to_guide">Make a guide from the selection</string>
+    <string name="background_colour">Background colour</string>
+    <string name="light_colour">Light colour</string>
+    <string name="guide_colour">Guide colour</string>
+    <string name="brush_colour">Brush colour</string>
+    <string name="rail_tab">Hide or show the brush panel</string>
     <string name="lq_size">Size</string>
     <string name="lq_range">Range</string>
     <string name="lq_strength">Strength</string>
