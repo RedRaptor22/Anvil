@@ -546,4 +546,25 @@ class FlowTest {
         f<android.widget.LinearLayout>(chrome, "presetStrip").getChildAt(0).performLongClick()
         assertEquals(1, f<Set<Int>>(chrome, "presetPicked").size)
     }
+
+    /** In dark mode the first stroke was nearly black on a page nearly black. */
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-night-xhdpi")
+    fun `the ink you start with can be seen on the page you start with`() {
+        val act = launch()
+        val chrome = f<Chrome>(act, "chrome")
+        fun lum(c: art.plume.core.Rgba) = art.plume.core.Grid.luminance(c)
+        fun apart() = kotlin.math.abs(
+            lum(f(act, "color")) - lum(f<art.plume.core.DocumentEnv>(act, "docEnv").background),
+        )
+        chrome.onOpenWork(null)
+        assertTrue("invisible on a dark page", apart() > 0.5)
+        chrome.onInput(InputToggle.THEME)
+        assertTrue("invisible once the page is light", apart() > 0.5)
+        /* a colour that was picked stays picked, wherever it goes */
+        val mine = art.plume.core.Rgba(0.1, 0.1, 0.3)
+        setF(act, "color", mine)
+        chrome.onInput(InputToggle.THEME)
+        assertEquals(mine, f<art.plume.core.Rgba>(act, "color"))
+    }
 }

@@ -1393,6 +1393,7 @@ class Chrome(private val act: Activity, val t: Tokens) {
         stageBar.addView(stageRow2)
 
         primKinds = LinearLayout(act).apply {
+            setPadding(t.dp(8f), 0, 0, 0)
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
@@ -4150,9 +4151,9 @@ class Chrome(private val act: Activity, val t: Tokens) {
                 bottom = t.px(R.dimen.dockH) + e + t.dp(60f),
             )
             walkPanel.layoutParams = lp(
-                Gravity.BOTTOM, left = e, right = e,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, left = e, right = e,
                 bottom = t.px(R.dimen.dockH) + e + t.dp(60f),
-                width = ViewGroup.LayoutParams.MATCH_PARENT,
+                width = if (fold) ViewGroup.LayoutParams.MATCH_PARENT else t.px(R.dimen.walkW),
             )
             liquifyPanel.layoutParams = lp(
                 Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,

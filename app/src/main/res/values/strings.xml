@@ -120,8 +120,8 @@
     <string name="taper">Taper</string>
     <string name="segments">Segments</string>
     <string name="prim_cube">Cube</string>
-    <string name="prim_pyramid">Pyr</string>
-    <string name="prim_sphere">Sph</string>
+    <string name="prim_pyramid">Pyramid</string>
+    <string name="prim_sphere">Sphere</string>
     <string name="prim_torus">Torus</string>
     <string name="prim_tube">Tube</string>
 

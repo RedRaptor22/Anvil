@@ -677,7 +677,9 @@ class HSlider(
         paint.alpha = 70
         canvas.drawCircle(cx, cy + t.dpf(1f), thumb, paint)
         paint.alpha = 255
-        paint.color = t.panel
+        /* white on a light panel is a knob; the dark panel's own colour on a dark
+           panel is a hole you have to look for */
+        paint.color = if (t.dark) t.dim else t.panel
         canvas.drawCircle(cx, cy, thumb, paint)
     }
 

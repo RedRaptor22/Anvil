@@ -236,7 +236,7 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
 
     /** The eraser's width, which is not the brush's — see [DocumentTool.eraseMM]. */
     private var eraseMM = 14.0
-    private var color = Rgba(0.106, 0.110, 0.129)
+    private var color = INK_ON_LIGHT
 
     private var opacity = 1.0
 
@@ -1479,6 +1479,7 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
                 docEnv.background =
                     if (Grid.luminance(docEnv.background) > 0.5) DARK_PAGE else LIGHT_PAGE
                 pushEnvironment()
+                inkForPage()
                 scheduleAutosave()
             }
             InputToggle.DIAG -> { diagOn = !diagOn; pushDiag() }
@@ -5237,6 +5238,22 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
         done.await(400, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
+    /**
+     * THE INK NOBODY CHOSE follows the page.
+     *
+     * It starts nearly black, and a phone in dark mode starts on a page that is
+     * nearly black, so the first thing a good many people drew could not be
+     * seen. Only the two inks the app itself starts with are ever swapped: a
+     * colour somebody picked is theirs, on whatever page they put it.
+     */
+    private fun inkForPage() {
+        val light = Grid.luminance(docEnv.background) > 0.5
+        val lost = if (light) INK_ON_DARK else INK_ON_LIGHT
+        if (argbOf(color) != argbOf(lost)) return
+        color = if (light) INK_ON_LIGHT else INK_ON_DARK
+        syncBrushControls()
+    }
+
     /** A blank page, in the colour that goes with the chrome around it. */
     private fun page() = if (dark) DARK_PAGE else LIGHT_PAGE
 
@@ -5280,7 +5297,7 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
         camera.ortho = false
         resetView()
         /* the note opens where it was left, which is what its file says */
-        if (restore) restoreAutosave()
+        if (restore) restoreAutosave() else inkForPage()
         pushSettings()
         refreshGroups()
         refreshResources()
@@ -5343,7 +5360,16 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
                 runCatching {
                     val w = 320
                     val h = (bitmap.height.toFloat() / bitmap.width * w).toInt().coerceAtLeast(1)
-                    val small = android.graphics.Bitmap.createScaledBitmap(bitmap, w, h, true)
+                    /* by halves. Straight down to a sixth of the size only looks
+                       at four pixels in every thirty-six, and thin lines come
+                       out as sparkle */
+                    var small: android.graphics.Bitmap = bitmap
+                    while (small.width >= w * 2) {
+                        small = android.graphics.Bitmap.createScaledBitmap(
+                            small, small.width / 2, maxOf(1, small.height / 2), true,
+                        )
+                    }
+                    small = android.graphics.Bitmap.createScaledBitmap(small, w, h, true)
                     thumbFile(id).outputStream().use {
                         small.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it)
                     }
@@ -5810,6 +5836,8 @@ class MainActivity : ComponentActivity(), Gestures.Listener {
         private const val SEED_R_PX = 8.0
 
         /** --bg, light and dark: the same two values as the colour resources. */
+        private val INK_ON_LIGHT = Rgba(0.106, 0.110, 0.129)
+        private val INK_ON_DARK = Rgba(0.941, 0.941, 0.961)
         private val LIGHT_PAGE = Rgba(0.925, 0.918, 0.953)
         private val DARK_PAGE = Rgba(0.082, 0.086, 0.106)
 
