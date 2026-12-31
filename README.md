@@ -4,10 +4,11 @@ The Android build of [Plume](https://github.com/RedRaptor22/Pl), a 3D
 sketchbook. Kotlin and OpenGL ES 3.0 — no WebView, no web view wrapped in a
 shell.
 
-**Status: a verified foundation, not a finished app.** The drawing engine is
-ported and under test; the guide system and the interface are not. See
-[What actually works](#what-actually-works) before you judge it, and
-[docs/PORTING.md](docs/PORTING.md) for how it maps onto the web build.
+**Status: 1.0, ready to be put in front of people.** The whole of Plume is here,
+on phones and tablets, with a home screen, files, import and export. What it
+still lacks is under [Not yet](#not-yet), and what stands between this and the
+Play Store is in [docs/RELEASE.md](docs/RELEASE.md).
+[docs/PORTING.md](docs/PORTING.md) says how it maps onto the web build.
 
 ---
 
@@ -27,7 +28,7 @@ someone's phone drawing differently.
 |---|---|---|
 | language | ES5 JavaScript | Kotlin |
 | renderer | Three.js r128 (WebGL) | OpenGL ES 3.0, direct |
-| tests | 584 in-browser checks | 19 JVM unit tests |
+| tests | 584 in-browser checks | JVM tests of the maths and of the app, and an emulator |
 | ships as | a URL | an APK |
 
 ## Modules
@@ -53,8 +54,7 @@ again — so it is the part that is testable without a device or an emulator.
 ./gradlew :core:test
 ```
 
-This is what CI should run. It does not need the Android SDK, and it is how the
-port is verified.
+It does not need the Android SDK, and it is how the port is verified.
 
 **The app — needs the Android SDK:**
 
@@ -64,12 +64,20 @@ echo "sdk.dir=/path/to/Android/sdk" > local.properties
 # app/build/outputs/apk/debug/app-debug.apk
 ```
 
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+starts the real activity under Robolectric, with no device: it draws, saves,
+opens, deletes, turns the phone round, and checks at four sizes of screen that no
+button is cut off, covered, or nameless.
+
 `settings.gradle.kts` only includes `:app` when it finds `local.properties` or
 `ANDROID_HOME`, so the first command keeps working on a machine with no SDK.
 
 ## What actually works
 
-Verified by `./gradlew :core:test` — 19 tests, all passing:
+Verified by `./gradlew :core:test`:
 
 - **Rotation-minimising frames** by double reflection (Wang et al. 2008), the
   same algorithm as the web build. Orthonormal along a helix to 1e-9, finite and
@@ -85,16 +93,79 @@ Verified by `./gradlew :core:test` — 19 tests, all passing:
 - **Reprojection**, which puts a stroke shoved off a surface back onto it.
 - **Spur removal**, which drops a folded sample before it can reverse a tangent,
   while keeping a deliberate sharp corner.
+- **The camera and its projection.** A lens focal length in millimetres becomes a
+  field of view the way Feather expresses it; a pixel unprojected onto the draw
+  plane projects back to the same pixel to 1e-6; a pan moves the sketch by
+  exactly the pixels the fingers moved; the orthographic toggle does not shift
+  the framing. None of this was testable while the matrices lived in
+  `android.opengl.Matrix`, which is why they no longer do.
+- **The live stroke buffer.** The geometry you see while the pen is down is
+  compared float-for-float against the geometry the commit builds, for all eight
+  brushes, including after the buffer has had to grow. An append touches a
+  bounded tail rather than the whole tube — which is the difference between
+  drawing being linear and being quadratic in stroke length.
+- **Undo with a memory budget.** Steps declare what they retain in stroke points,
+  so three 200k-point strokes are evicted where two hundred dots would not be,
+  and a single step larger than the whole budget is still undoable.
+- **Stable Stroke**, which smooths the input before it is projected, and drops
+  the jitter of a pen resting on glass without swallowing a slow drift.
+- **Guide surfaces.** A stroke extruded along the view into a swept surface,
+  whose anchor row comes back out as *exactly* the stroke that made it; a flat
+  guide triangulated to the outline you drew rather than a grid clipped to it,
+  with the triangle areas summing to the polygon's own; and the five primitives
+  at the dimensions the web build gives them.
+- **Painting on a guide.** The ray query agrees with brute force over every
+  triangle across 400 probes; sampling a surface by arc length and projecting a
+  ray onto it land in the same place, so a filled row sits where a hand-drawn
+  one would; a stroke running off the edge clamps back and is lit the same way
+  a hit is; and on a flat guide the nib is trimmed against the outline you drew
+  rather than its bounding box.
+- **The editing tools.** The eraser clips its disc against the centreline as a
+  continuous polyline, so a thin eraser cuts a segment it crosses even when no
+  sample is inside the disc — there is a test that builds exactly that case.
+  Smoothing pins the ends and reprojects onto the guide, so paint stays where it
+  was painted. Liquify's pinch cannot overshoot the cursor. A fill rounds its
+  row count UP, because rounding down leaves a groove down every seam, and
+  breaks a row into separate strokes where it leaves the shape and comes back.
+  Draw Shape refuses to close an arc into the circle it happens to fit.
+- **The document format**, transcribed field for field from the web build's so a
+  sketch opens in both. A missing tangent writes nulls rather than zeros, a v1
+  file with no group list still opens, and the sections this build does not
+  model yet — the light, the post effects — travel through untouched rather than
+  being silently dropped.
+- **Export and import.** OBJ and STL in millimetres because neither format
+  declares a unit; glTF in metres because it does. The binary STL header
+  deliberately avoids starting with "solid", or a sniffing reader takes it for
+  ASCII. glTF colour is converted to linear, because `baseColorFactor` is.
+- **Bend and Loft.** A bent guide follows the stroke whichever way it was drawn
+  — four primitives are bent along three directions each and checked to lean the
+  way the pen went, because the web build's version deformed along local +X
+  regardless and was measured up to 180° out. A loft flips any curve drawn the
+  other way round, so the surface does not pinch to a waist and turn itself
+  inside out.
 
-**Compiles, but has never been run:**
+Three bugs turned up while porting this, all of which the tests now pin:
 
-- the GL ES 3.0 renderer (`app/SketchRenderer.kt`)
-- the gesture layer (`app/Gestures.kt`)
-- the activity shell (`app/MainActivity.kt`)
+- **Roll rotated the canvas backwards.** A view matrix is the camera object's
+  inverse, so rolling the camera by +a rotates the view by −a; the renderer had
+  it as +a. Invisible until two fingers twist — which had never happened,
+  because nothing had ever run.
+- **A tapered stroke's preview froze rings at the wrong radius.** Uneven sample
+  spacing lets the rewrite window step over a ring, which then keeps the taper
+  factor it had on the way past: measured at 0.758 of its radius where the
+  answer was 1.0. The web build has the same gap, hidden there because it
+  rebuilds exactly on commit.
+- **The bounded rewrite window was bounded in name only.** The cap centres live
+  at vertex 0 and move on every sample, so a single dirty range covering them
+  and the rings spanned the entire stroke — the compute stayed cheap while the
+  upload quietly went back to being the length of the stroke.
 
-CI builds a debug APK on every push, so these are known to compile against the
-real SDK. Nothing has run them on a device or an emulator — no frame has ever
-been drawn. Treat `:app` as compiling, reviewed design, not as working software.
+It is worth being exact about what the tests do and do not cover. `core` decides
+*where a point goes*; `app/` decides *whether anything appears on screen*. A JVM
+test proves the first to 1e-9 and says nothing about the second. So CI also runs
+the app on an emulator and photographs every screen (`TourTest`, `DriveTest`),
+and the pictures are an artifact of every build. What none of it has is a real
+stylus or a real GPU.
 
 ## Installing it on a phone
 
@@ -108,21 +179,29 @@ There is nothing to build. Every push produces an APK:
    installs from this source; that is expected for an app not from the Play
    Store.
 
-**What you will see:** a near-empty pale screen. Drag one finger or a stylus to
-draw a black tube; two fingers orbit, pinch and rotate. There is no interface —
-no brush picker, no undo button, no guides. That is the current state, not a
-fault. Artifacts expire after 90 days.
+**What you will see:** a shelf for your drawings, empty the first time, with a
+button to start one. On an empty page the first stroke becomes a **guide**: a
+translucent, grid-lined surface extruded away from you along the view. Turn it,
+and you are looking at a sheet you can draw on; the pen then paints onto that
+surface. A walkthrough goes through it the first time, and Help brings it back.
 
-## Not yet ported
+A stylus draws and fingers move the view. With no stylus one finger draws, two
+turn, zoom and pan. On a phone the tools are sheets over a bar along the bottom.
+Everything is saved as you draw.
 
-Roughly in the order they matter:
+Artifacts expire after 90 days.
 
-1. **Guides** — the guide-as-sweep surface, projection of strokes onto it, bend,
-   loft, primitives. This is the largest remaining piece and belongs in `core`.
-2. **The interface.** Deliberately not transliterated: a phone wants a bottom
-   sheet and a radial menu, not the desktop's 58px vertical rail.
-3. Document save/load, undo beyond a flat stroke list, export (OBJ/STL/glTF),
-   lighting controls, the post pass, symmetry, selection and the editing tools.
+## Not yet
+
+1. **A photo to trace over.** OBJ and STL import and become guides; a picture does
+   not.
+2. **The 3D gizmo in the scene.** Moving, turning and resizing are on a joystick
+   beside the canvas, not on handles around the thing itself.
+3. **A sketch carried between this and the web build.** The format is written to
+   match and the tests round-trip it, but nobody has yet taken a file across.
+4. **Palm rejection you can adjust**, beyond "a pen outranks a finger".
+
+[docs/ROADMAP.md](docs/ROADMAP.md) has the whole of it in phases.
 
 ## Licence
 

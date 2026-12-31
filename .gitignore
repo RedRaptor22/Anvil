@@ -1,6 +1,17 @@
 .gradle/
+.kotlin/
 build/
 local.properties
+
+# signing keys: this repository is public
+*.p12
+*.jks
+*.keystore
+ANVIL_KEYSTORE*
 *.iml
 .idea/
 .DS_Store
+
+# The framework jar appcheck compiles against is 137 MB and is fetched, not
+# authored: tools/appcheck.sh says where from.
+tools/lib/
